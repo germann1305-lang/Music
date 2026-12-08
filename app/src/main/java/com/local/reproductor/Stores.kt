@@ -32,6 +32,11 @@ class LibraryStore(context: Context) {
         get() = prefs.getBoolean("portadas_grises", false)
         set(value) = prefs.edit().putBoolean("portadas_grises", value).apply()
 
+    /** Color predominante elegido para el modo Color (0 = automático, sale de la portada). */
+    var accentColor: Int
+        get() = prefs.getInt("color_acento", 0)
+        set(value) = prefs.edit().putInt("color_acento", value).apply()
+
     /** Historial (más reciente primero) y conteo de reproducciones. */
     fun history(): List<Long> =
         prefs.getString("historial", "")!!.split(",").mapNotNull { it.toLongOrNull() }
@@ -124,5 +129,6 @@ class LibraryStore(context: Context) {
     companion object {
         fun albumKey(albumId: Long) = "a$albumId"
         fun userKey(id: String) = "u$id"
+        fun songKey(songId: Long) = "s$songId"
     }
 }

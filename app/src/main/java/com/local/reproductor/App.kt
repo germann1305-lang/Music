@@ -8,6 +8,11 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 
 class App : Application(), ImageLoaderFactory {
+    override fun onCreate() {
+        super.onCreate()
+        NowState.setFixedAccent(LibraryStore(this).accentColor)
+    }
+
     // Cargador de imágenes con soporte para GIF animados en las portadas.
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .components {

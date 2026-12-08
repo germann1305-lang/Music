@@ -27,7 +27,11 @@ data class Song(
         get() = folderPath.substringAfterLast('/').ifBlank { folderPath }
 
     /** Portada a mostrar: la personalizada del álbum (imagen o GIF) o la del archivo. */
-    fun artModel(covers: Map<String, File>): Any = covers[LibraryStore.albumKey(albumId)] ?: artUri
+    fun artModel(covers: Map<String, File>): Any =
+        covers[LibraryStore.songKey(id)] ?: covers[LibraryStore.albumKey(albumId)] ?: artUri
+
+    /** true si esta canción tiene su propia portada (imagen o GIF). */
+    fun hasOwnCover(covers: Map<String, File>) = covers.containsKey(LibraryStore.songKey(id))
 
     fun toMediaItem(covers: Map<String, File> = emptyMap(), artOverride: Uri? = null): MediaItem = MediaItem.Builder()
         .setMediaId(id.toString())
@@ -38,7 +42,7 @@ data class Song(
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(artOverride ?: covers[LibraryStore.albumKey(albumId)]?.let { Uri.fromFile(it) } ?: artUri)
+                .setArtworkUri(artOverride ?: (covers[LibraryStore.songKey(id)] ?: covers[LibraryStore.albumKey(albumId)])?.let { Uri.fromFile(it) } ?: artUri)
                 .build()
         )
         .build()

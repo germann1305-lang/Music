@@ -41,6 +41,28 @@ object NowState {
 
     private val _accent = MutableStateFlow(Accent.Default)
     val accent: StateFlow<Accent> = _accent.asStateFlow()
+    @Volatile private var autoAccent = Accent.Default
+    @Volatile private var fixedAccent: Int = 0
+
+    /** Color predominante elegido por el usuario (0 = automático, sale de la portada). */
+    fun setFixedAccent(color: Int) {
+        fixedAccent = color
+        publishAccent()
+    }
+
+    private fun publishAccent() {
+        val f = fixedAccent
+        _accent.value = if (f == 0) autoAccent else accentFromColor(f)
+    }
+
+    private fun accentFromColor(c: Int): Accent {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(c, hsl)
+        val h2 = hsl.copyOf()
+        h2[0] = (h2[0] + 24f) % 360f
+        h2[2] = min(0.8f, h2[2] + 0.08f)
+        return Accent(c, ColorUtils.HSLToColor(h2))
+    }
 
     private val _waveform = MutableStateFlow<Waveform?>(null)
     val waveform: StateFlow<Waveform?> = _waveform.asStateFlow()
@@ -68,7 +90,8 @@ object NowState {
                 val bmp = artUri?.let { loadBitmap(app, it, 384) }
                 if (currentArt == artKey) {
                     artBitmap = bmp
-                    _accent.value = bmp?.let { accentFrom(it) } ?: Accent.Default
+                    autoAccent = bmp?.let { accentFrom(it) } ?: Accent.Default
+                    publishAccent()
                     done()
                 }
             }

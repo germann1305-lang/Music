@@ -55,7 +55,9 @@ fun Artwork(model: Any?, size: Dp, radius: Dp = 12.dp, modifier: Modifier = Modi
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
+        // La nota musical solo se ve mientras no hay portada (así un GIF transparente no queda encima de ella).
+        var loaded by remember(model) { mutableStateOf(false) }
+        if (!loaded) Icon(
             Icons.Filled.MusicNote, null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.size(size / 2.6f)
@@ -65,6 +67,8 @@ fun Artwork(model: Any?, size: Dp, radius: Dp = 12.dp, modifier: Modifier = Modi
                 model = model, contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                 colorFilter = coverFilter(),
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
             )
         }
     }

@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
@@ -92,6 +94,9 @@ private data class Group(
 )
 
 private data class Screen(val tab: NavTab, val open: String?)
+
+/** Canción con el menú abierto; albumId si se abrió desde un álbum propio. */
+private data class SongMenu(val song: Song, val albumId: String? = null, val albumName: String? = null)
 
 private const val K_ALL = "v:all"
 private const val K_ADDED = "v:added"
@@ -137,8 +142,26 @@ fun App(vm: PlayerViewModel) {
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var songMenu by remember { mutableStateOf<Song?>(null) }
+    var songMenu by remember { mutableStateOf<SongMenu?>(null) }
+    var addToAlbum by remember { mutableStateOf<Song?>(null) }
     var newAlbumFor by remember { mutableStateOf<List<Long>?>(null) }
+    var coverFor by remember { mutableStateOf<Song?>(null) }
+    val accentColor by vm.accentColor.collectAsStateWithLifecycle()
+    val songsById = remember(songs) { songs.associateBy { it.id } }
+    val pickSongCover = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val s = coverFor
+        if (uri != null && s != null) vm.setSongCover(s, uri)
+        coverFor = null
+    }
+    // El permiso "Mostrar sobre otras apps" se vuelve a revisar cada vez que regresas a la app.
+    var canOverlay by remember { mutableStateOf(AndroidSettings.canDrawOverlays(ctx)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { canOverlay = AndroidSettings.canDrawOverlays(ctx) }
+    val askOverlay = {
+        ctx.startActivity(
+            Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
 
     val groups = remember(songs, userAlbums, history, counts) { buildGroups(songs, userAlbums, history, counts) }
 
@@ -151,13 +174,25 @@ fun App(vm: PlayerViewModel) {
         }
     }
 
-    songMenu?.let { song ->
+    songMenu?.let { m ->
+        SongActionsSheet(
+            menu = m,
+            hasCover = m.song.hasOwnCover(covers),
+            covers = covers,
+            onAddToAlbum = { addToAlbum = m.song; songMenu = null },
+            onPickCover = { coverFor = m.song; songMenu = null; pickSongCover.launch("image/*") },
+            onRemoveCover = { vm.removeSongCover(m.song); songMenu = null },
+            onRemoveFromAlbum = { m.albumId?.let { vm.removeFromAlbum(it, m.song.id) }; songMenu = null },
+            onDismiss = { songMenu = null },
+        )
+    }
+    addToAlbum?.let { song ->
         AddToAlbumDialog(
             song = song,
             albums = userAlbums,
-            onPick = { vm.addToAlbum(it.id, listOf(song.id)); songMenu = null },
-            onNew = { newAlbumFor = listOf(song.id); songMenu = null },
-            onDismiss = { songMenu = null },
+            onPick = { vm.addToAlbum(it.id, listOf(song.id)); addToAlbum = null },
+            onNew = { newAlbumFor = listOf(song.id); addToAlbum = null },
+            onDismiss = { addToAlbum = null },
         )
     }
     newAlbumFor?.let { ids ->
@@ -195,16 +230,17 @@ fun App(vm: PlayerViewModel) {
                 when {
                     g != null -> GroupDetail(
                         g = g, covers = covers, st = st, vm = vm, allSongs = songs,
-                        onBack = { openKey = null }, onSongLongPress = { songMenu = it },
+                        onBack = { openKey = null }, onSongLongPress = { songMenu = SongMenu(it, g.userAlbumId, g.title) },
                     )
                     !loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     s.tab == NavTab.HOME -> HomeScreen(
                         groups, songs, covers, st, vm, onOpen = open,
-                        onSettings = { showSettings = true }, onCreateAlbum = createAlbum, onSongMenu = { songMenu = it },
+                        onSettings = { showSettings = true }, onCreateAlbum = createAlbum, onSongMenu = { songMenu = SongMenu(it) },
+                        lockBanner = lockOn && !canOverlay, onLockBanner = askOverlay,
                     )
                     s.tab == NavTab.SEARCH -> SearchScreen(
                         query, { query = it }, songs, groups, covers, st, vm, onOpen = open,
-                        onBrowse = { filter = it; tab = NavTab.LIBRARY }, onSongMenu = { songMenu = it },
+                        onBrowse = { filter = it; tab = NavTab.LIBRARY }, onSongMenu = { songMenu = SongMenu(it) },
                     )
                     else -> LibraryScreen(
                         groups, covers, filter, onFilter = { filter = it }, onOpen = open,
@@ -234,13 +270,10 @@ fun App(vm: PlayerViewModel) {
                     lockOn = lockOn,
                     onLock = { on ->
                         vm.setLockScreen(on)
-                        if (on && !AndroidSettings.canDrawOverlays(ctx)) {
-                            ctx.startActivity(
-                                Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
+                        if (on && !canOverlay) askOverlay()
                     },
+                    lockMissing = lockOn && !canOverlay, onFixLock = askOverlay,
+                    accentColor = accentColor, onAccent = vm::setAccentColor,
                     gray = gray, onGray = vm::setGrayCovers,
                     onBack = { showSettings = false },
                 )
@@ -251,7 +284,9 @@ fun App(vm: PlayerViewModel) {
                 enter = slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
                 exit = slideOutVertically(tween(300)) { it } + fadeOut(tween(250)),
             ) {
-                NowPlaying(st, vm, onClose = { showPlayer = false })
+                NowPlaying(st, vm, onClose = { showPlayer = false }, onMore = {
+                    st.currentId?.toLongOrNull()?.let { songsById[it] }?.let { songMenu = SongMenu(it) }
+                })
             }
         }
     }
@@ -524,6 +559,8 @@ private fun HomeScreen(
     onSettings: () -> Unit,
     onCreateAlbum: () -> Unit,
     onSongMenu: (Song) -> Unit,
+    lockBanner: Boolean = false,
+    onLockBanner: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val black = LocalFullBlack.current
@@ -568,6 +605,7 @@ private fun HomeScreen(
                 }
             }
         }
+        if (lockBanner) item { LockBanner(onLockBanner) }
         if (songs.isEmpty()) {
             item { EmptyState("No encontré música en el teléfono todavía.") }
             return@LazyColumn
@@ -906,9 +944,8 @@ private fun GroupDetail(
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<Song?>(null) }
-    // En un álbum propio con portada, esa portada (o GIF) acompaña a cada canción al reproducir.
-    val override = if (g.userAlbumId != null) customCover else null
+    // Cada canción conserva su propia portada; la del álbum es solo para el álbum.
+    val override: File? = null
 
     if (renaming && g.userAlbumId != null) NameDialog("Renombrar álbum", g.title,
         onDone = { vm.renameAlbum(g.userAlbumId, it); renaming = false }, onDismiss = { renaming = false })
@@ -925,15 +962,6 @@ private fun GroupDetail(
         onDone = { vm.addToAlbum(g.userAlbumId, it); adding = false },
         onDismiss = { adding = false },
     )
-    removing?.let { s ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Quitar \"${s.title}\"") },
-            text = { Text("¿Quitar esta canción del álbum \"${g.title}\"?") },
-            confirmButton = { TextButton(onClick = { vm.removeFromAlbum(g.userAlbumId!!, s.id); removing = null }) { Text("Quitar") } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
-        )
-    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = ListBottomPadding)) {
         item {
@@ -1018,7 +1046,7 @@ private fun GroupDetail(
                 song, override ?: song.artModel(covers), song.id.toString() == st.currentId, st.isPlaying,
                 modifier = Modifier.animateItem().rise(i),
                 onClick = { vm.playList(g.songs, i, artOverride = override, source = g.title) },
-                onLongClick = { if (g.userAlbumId != null) removing = song else onSongLongPress(song) },
+                onLongClick = { onSongLongPress(song) },
             )
         }
     }
@@ -1034,6 +1062,10 @@ private fun SettingsScreen(
     onLock: (Boolean) -> Unit,
     gray: Boolean,
     onGray: (Boolean) -> Unit,
+    lockMissing: Boolean,
+    onFixLock: () -> Unit,
+    accentColor: Int,
+    onAccent: (Int) -> Unit,
     onBack: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1046,6 +1078,12 @@ private fun SettingsScreen(
             SectionTitle("Tema")
             ThemeMode.entries.forEachIndexed { i, m ->
                 ThemeCard(m, m == theme, Modifier.rise(i)) { onTheme(m) }
+            }
+            AnimatedVisibility(theme != ThemeMode.BLACK) {
+                Column {
+                    SectionTitle("Color predominante")
+                    AccentPicker(accentColor, onAccent)
+                }
             }
             AnimatedVisibility(theme == ThemeMode.BLACK) {
                 SettingSwitch(
@@ -1061,6 +1099,7 @@ private fun SettingsScreen(
                     "\"Mostrar sobre otras apps\".",
                 lockOn, onLock,
             )
+            AnimatedVisibility(lockMissing) { LockBanner(onFixLock) }
             Spacer(Modifier.height(24.dp))
             Text(
                 "Fuente: Space Grotesk (licencia OFL).",
@@ -1225,7 +1264,7 @@ private fun MiniPlayer(st: PlayerUiState, vm: PlayerViewModel, onOpen: () -> Uni
 // ───────────────────────── Reproduciendo ─────────────────────────
 
 @Composable
-private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Unit) {
+private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Unit, onMore: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val wave by vm.waveform.collectAsStateWithLifecycle()
     val source by vm.source.collectAsStateWithLifecycle()
@@ -1257,7 +1296,7 @@ private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Un
                     Text("REPRODUCIENDO DESDE", fontSize = 11.sp, letterSpacing = 1.5.sp, color = cs.onSurfaceVariant)
                     Text(source, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(48.dp))
+                IconButton(onClick = onMore) { Icon(Icons.Filled.MoreVert, "Opciones de la canción") }
             }
             Spacer(Modifier.height(16.dp))
             Box(
@@ -1360,4 +1399,132 @@ fun formatTime(ms: Long): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+// ───────────────────────── Piezas nuevas ─────────────────────────
+
+/** Aviso cuando falta el permiso para el reproductor de pantalla de bloqueo. */
+@Composable
+private fun LockBanner(onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(cs.surfaceContainerHigh)
+            .border(1.dp, cs.primary.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+            .pressable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.Lock, null, tint = cs.primary)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Activa el reproductor en la pantalla de bloqueo", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(
+                "Toca aquí y activa \"Mostrar sobre otras apps\" para Reproductor. Sin ese permiso Android solo muestra el control pequeño.",
+                fontSize = 12.sp, color = cs.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** Colores para elegir el predominante del modo Color (0 = automático según la portada). */
+private val AccentChoices = listOf(
+    0xFFFF5C7A.toInt(), 0xFFE5484D.toInt(), 0xFFB86CFF.toInt(), 0xFF7C83FF.toInt(), 0xFF3E9BFF.toInt(),
+    0xFF2FD1C5.toInt(), 0xFF46D17A.toInt(), 0xFFB8E04A.toInt(), 0xFFFFD24A.toInt(), 0xFFFF8A3D.toInt(),
+    0xFFE6E6E6.toInt(),
+)
+
+@Composable
+private fun AccentPicker(selected: Int, onPick: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column {
+        Text(
+            if (selected == 0) "Automático: cambia con la portada de cada canción." else "Fijo: este color se usa con todas las canciones.",
+            fontSize = 13.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AccentDot(
+                Brush.sweepGradient(listOf(Color(0xFFFF5C7A), Color(0xFFFFD24A), Color(0xFF46D17A), Color(0xFF3E9BFF), Color(0xFFB86CFF), Color(0xFFFF5C7A))),
+                selected == 0, "Automático",
+            ) { onPick(0) }
+            AccentChoices.forEach { c ->
+                AccentDot(Brush.linearGradient(listOf(Color(c), Color(c))), selected == c, null) { onPick(c) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentDot(brush: Brush, selected: Boolean, label: String?, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val ring by animateDpAsState(if (selected) 3.dp else 0.dp, label = "aro")
+    val scale by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = 0.5f), label = "punto")
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(46.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .border(ring, cs.onBackground, CircleShape)
+                .padding(5.dp)
+                .clip(CircleShape)
+                .background(brush)
+                .clickable(onClick = onClick)
+        )
+        if (label != null) Text(label, fontSize = 11.sp, color = cs.onSurfaceVariant)
+    }
+}
+
+/** Menú de una canción: álbum, portada propia (imagen o GIF) y quitarla. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongActionsSheet(
+    menu: SongMenu,
+    hasCover: Boolean,
+    covers: Map<String, File>,
+    onAddToAlbum: () -> Unit,
+    onPickCover: () -> Unit,
+    onRemoveCover: () -> Unit,
+    onRemoveFromAlbum: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = cs.surfaceContainerHigh) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(menu.song.artModel(covers), 56.dp, radius = 10.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(menu.song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(menu.song.artist, fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cs.outline)
+            SheetAction(Icons.Filled.Gif, if (hasCover) "Cambiar portada de esta canción" else "Poner portada o GIF a esta canción",
+                "Solo esta canción; las demás no cambian.", onPickCover)
+            if (hasCover) SheetAction(Icons.Filled.HideImage, "Quitar portada de esta canción", "Vuelve a la portada original.", onRemoveCover)
+            SheetAction(Icons.Filled.PlaylistAdd, "Agregar a un álbum", null, onAddToAlbum)
+            if (menu.albumId != null) SheetAction(Icons.Filled.RemoveCircleOutline, "Quitar de \"${menu.albumName}\"", null, onRemoveFromAlbum)
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(icon: ImageVector, title: String, desc: String?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().pressable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (desc != null) Text(desc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

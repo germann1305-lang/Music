@@ -180,17 +180,46 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun removeFromAlbum(id: String, songId: Long) =
         saveAlbums(_userAlbums.value.map { if (it.id == id) it.copy(songIds = it.songIds - songId) else it })
 
+    // ---- Color predominante (modo Color) ----
+    private val _accentColor = MutableStateFlow(store.accentColor)
+    val accentColor = _accentColor.asStateFlow()
+    fun setAccentColor(color: Int) {
+        store.accentColor = color
+        _accentColor.value = color
+        NowState.setFixedAccent(color)
+    }
+
     // ---- Portadas personalizadas (imagen o GIF) ----
     fun setCover(key: String, source: Uri) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.setCover(key, source) }
             _covers.value = store.covers()
+            refreshQueueArt()
         }
     }
 
     fun removeCover(key: String) {
         store.removeCover(key)
         _covers.value = store.covers()
+        refreshQueueArt()
+    }
+
+    fun setSongCover(song: Song, source: Uri) = setCover(LibraryStore.songKey(song.id), source)
+    fun removeSongCover(song: Song) = removeCover(LibraryStore.songKey(song.id))
+
+    /** Actualiza la portada de las canciones que ya están en la cola, sin cortar la música. */
+    private fun refreshQueueArt() {
+        val c = controller ?: return
+        val byId = _songs.value.associateBy { it.id }
+        val covers = _covers.value
+        for (i in 0 until c.mediaItemCount) {
+            val item = c.getMediaItemAt(i)
+            val song = item.mediaId.toLongOrNull()?.let { byId[it] } ?: continue
+            val fresh = song.toMediaItem(covers)
+            if (fresh.mediaMetadata.artworkUri != item.mediaMetadata.artworkUri) {
+                runCatching { c.replaceMediaItem(i, fresh) }
+            }
+        }
     }
 
     fun togglePlay() {
