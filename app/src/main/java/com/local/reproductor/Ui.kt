@@ -1041,6 +1041,17 @@ private fun GroupDetail(
 ) {
     val cs = MaterialTheme.colorScheme
     val customCover = g.coverKey?.let { covers[it] }
+    // En "Todas las canciones" se puede ordenar por nombre, fecha o más escuchadas.
+    val sortable = g.key == K_ALL
+    var sort by rememberSaveable { mutableStateOf(0) }
+    val tick by vm.historyTick.collectAsStateWithLifecycle()
+    val shown = remember(g.songs, sort, tick, sortable) {
+        if (!sortable) g.songs else when (sort) {
+            1 -> g.songs.sortedByDescending { it.dateAdded }
+            2 -> { val c = vm.playCounts(); g.songs.sortedWith(compareByDescending<Song> { c[it.id] ?: 0 }.thenBy { it.title.lowercase() }) }
+            else -> g.songs.sortedBy { it.title.lowercase() }
+        }
+    }
     val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && g.coverKey != null) vm.setCover(g.coverKey, uri)
     }
@@ -1125,7 +1136,7 @@ private fun GroupDetail(
                 val playingHere = st.isPlaying && g.songs.any { it.id.toString() == st.currentId }
                 GradientPlayButton(playingHere, 58.dp) {
                     if (playingHere) vm.togglePlay() else if (g.songs.isNotEmpty())
-                        vm.playList(g.songs, 0, artOverride = override, source = g.title)
+                        vm.playList(shown, 0, artOverride = override, source = g.title)
                 }
                 IconButton(onClick = { if (g.songs.isNotEmpty()) vm.shuffleAll(g.songs, override, g.title) }) {
                     Icon(Icons.Filled.Shuffle, "Aleatorio")
@@ -1146,6 +1157,16 @@ private fun GroupDetail(
                     Icon(Icons.Filled.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Portada o GIF")
                 }
             }
+            if (sortable) Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Sort, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                listOf("A-Z", "Más recientes", "Más escuchadas").forEachIndexed { k, label ->
+                    Pill(label, sort == k) { sort = k }
+                }
+            }
             if (g.songs.isEmpty()) {
                 Text(
                     if (g.userAlbumId != null) "Este álbum está vacío. Toca \"Agregar\" o mantén presionada una canción."
@@ -1154,11 +1175,11 @@ private fun GroupDetail(
                 )
             }
         }
-        itemsIndexed(g.songs, key = { _, s -> s.id }) { i, song ->
+        itemsIndexed(shown, key = { _, s -> s.id }) { i, song ->
             SongRow(
                 song, override ?: song.artModel(covers), song.id.toString() == st.currentId, st.isPlaying,
                 modifier = Modifier.animateItem().rise(i),
-                onClick = { vm.playList(g.songs, i, artOverride = override, source = g.title) },
+                onClick = { vm.playList(shown, i, artOverride = override, source = g.title) },
                 onLongClick = { onSongLongPress(song) },
             )
         }
