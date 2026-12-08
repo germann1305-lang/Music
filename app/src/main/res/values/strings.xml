@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Reproductor</string>
+    <string name="widget_desc">Canción actual con anterior, reproducir y siguiente</string>
 </resources>

@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 
 data class PlayerUiState(
     val currentId: String? = null,
@@ -42,6 +44,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state = _state.asStateFlow()
+
+    private val store = LibraryStore(app)
+
+    private val _theme = MutableStateFlow(store.theme)
+    val theme = _theme.asStateFlow()
+
+    private val _userAlbums = MutableStateFlow(store.albums())
+    val userAlbums = _userAlbums.asStateFlow()
+
+    private val _covers = MutableStateFlow(store.covers())
+    val covers = _covers.asStateFlow()
+
+    val spectrum = Spectrum.levels
 
     private var controller: MediaController? = null
 
@@ -92,18 +107,64 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun playList(list: List<Song>, index: Int, shuffle: Boolean = false) {
+    fun playList(list: List<Song>, index: Int, shuffle: Boolean = false, artOverride: File? = null) {
         val c = controller ?: return
         if (list.isEmpty()) return
         c.shuffleModeEnabled = shuffle
-        c.setMediaItems(list.map { it.toMediaItem() }, index.coerceIn(0, list.lastIndex), 0L)
+        val override = artOverride?.let { Uri.fromFile(it) }
+        c.setMediaItems(list.map { it.toMediaItem(_covers.value, override) }, index.coerceIn(0, list.lastIndex), 0L)
         c.prepare()
         c.play()
     }
 
-    fun shuffleAll(list: List<Song>) {
+    fun shuffleAll(list: List<Song>, artOverride: File? = null) {
         if (list.isEmpty()) return
-        playList(list, list.indices.random(), shuffle = true)
+        playList(list, list.indices.random(), shuffle = true, artOverride = artOverride)
+    }
+
+    // ---- Tema ----
+    fun setTheme(mode: ThemeMode) {
+        store.theme = mode
+        _theme.value = mode
+    }
+
+    // ---- Álbumes propios ----
+    private fun saveAlbums(list: List<UserAlbum>) {
+        store.saveAlbums(list)
+        _userAlbums.value = list
+    }
+
+    fun createAlbum(name: String, songIds: List<Long> = emptyList()): String {
+        val id = UUID.randomUUID().toString().take(8)
+        saveAlbums(_userAlbums.value + UserAlbum(id, name.trim().ifBlank { "Nuevo álbum" }, songIds.distinct()))
+        return id
+    }
+
+    fun renameAlbum(id: String, name: String) =
+        saveAlbums(_userAlbums.value.map { if (it.id == id) it.copy(name = name.trim().ifBlank { it.name }) else it })
+
+    fun deleteAlbum(id: String) {
+        saveAlbums(_userAlbums.value.filterNot { it.id == id })
+        removeCover(LibraryStore.userKey(id))
+    }
+
+    fun addToAlbum(id: String, songIds: List<Long>) =
+        saveAlbums(_userAlbums.value.map { if (it.id == id) it.copy(songIds = (it.songIds + songIds).distinct()) else it })
+
+    fun removeFromAlbum(id: String, songId: Long) =
+        saveAlbums(_userAlbums.value.map { if (it.id == id) it.copy(songIds = it.songIds - songId) else it })
+
+    // ---- Portadas personalizadas (imagen o GIF) ----
+    fun setCover(key: String, source: Uri) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.setCover(key, source) }
+            _covers.value = store.covers()
+        }
+    }
+
+    fun removeCover(key: String) {
+        store.removeCover(key)
+        _covers.value = store.covers()
     }
 
     fun togglePlay() {

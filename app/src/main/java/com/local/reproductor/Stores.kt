@@ -1,0 +1,98 @@
+package com.local.reproductor
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Según el sistema"), LIGHT("Claro"), DARK("Oscuro")
+}
+
+/** Álbum creado por el usuario. */
+data class UserAlbum(val id: String, val name: String, val songIds: List<Long>)
+
+data class SavedQueue(val ids: List<Long>, val index: Int, val positionMs: Long)
+
+/** Guarda preferencias, álbumes propios, portadas personalizadas y la última cola. */
+class LibraryStore(context: Context) {
+    private val ctx = context.applicationContext
+    private val prefs = ctx.getSharedPreferences("biblioteca", Context.MODE_PRIVATE)
+    private val coversDir = File(ctx.filesDir, "portadas").apply { mkdirs() }
+
+    var theme: ThemeMode
+        get() = runCatching { ThemeMode.valueOf(prefs.getString("tema", null)!!) }.getOrDefault(ThemeMode.SYSTEM)
+        set(value) = prefs.edit().putString("tema", value.name).apply()
+
+    fun albums(): List<UserAlbum> = runCatching {
+        val arr = JSONArray(prefs.getString("albumes", "[]"))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val ids = o.getJSONArray("canciones")
+            UserAlbum(o.getString("id"), o.getString("nombre"), (0 until ids.length()).map { ids.getLong(it) })
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveAlbums(list: List<UserAlbum>) {
+        val arr = JSONArray()
+        list.forEach { a ->
+            val ids = JSONArray()
+            a.songIds.forEach { ids.put(it) }
+            arr.put(JSONObject().put("id", a.id).put("nombre", a.name).put("canciones", ids))
+        }
+        prefs.edit().putString("albumes", arr.toString()).apply()
+    }
+
+    /** Portadas personalizadas: clave -> archivo (imagen o GIF). */
+    fun covers(): Map<String, File> =
+        coversDir.listFiles().orEmpty()
+            .filter { it.name.contains("__") }
+            .associateBy { it.name.substringBefore("__") }
+
+    fun setCover(key: String, source: Uri) {
+        val target = File(coversDir, "${key}__${System.currentTimeMillis()}")
+        val ok = ctx.contentResolver.openInputStream(source)?.use { input ->
+            target.outputStream().use { input.copyTo(it) }
+            true
+        } ?: false
+        if (ok) {
+            coversDir.listFiles().orEmpty()
+                .filter { it.name.startsWith("${key}__") && it != target }
+                .forEach { it.delete() }
+        }
+    }
+
+    fun removeCover(key: String) {
+        coversDir.listFiles().orEmpty().filter { it.name.startsWith("${key}__") }.forEach { it.delete() }
+    }
+
+    fun saveQueue(ids: List<Long>, index: Int, positionMs: Long) {
+        prefs.edit()
+            .putString("cola", ids.joinToString(","))
+            .putInt("cola_indice", index)
+            .putLong("cola_posicion", positionMs)
+            .apply()
+    }
+
+    fun loadQueue(): SavedQueue? {
+        val ids = prefs.getString("cola", null)?.split(",")?.mapNotNull { it.toLongOrNull() }.orEmpty()
+        if (ids.isEmpty()) return null
+        return SavedQueue(ids, prefs.getInt("cola_indice", 0), prefs.getLong("cola_posicion", 0))
+    }
+
+    /** Reconstruye la última cola con las canciones que sigan en el teléfono. */
+    fun restoreQueueItems(): Triple<List<androidx.media3.common.MediaItem>, Int, Long>? {
+        val q = loadQueue() ?: return null
+        val songs = runCatching { MusicRepository.load(ctx) }.getOrDefault(emptyList()).associateBy { it.id }
+        val covers = covers()
+        val items = q.ids.mapNotNull { songs[it]?.toMediaItem(covers) }
+        if (items.isEmpty()) return null
+        return Triple(items, q.index.coerceIn(0, items.lastIndex), q.positionMs)
+    }
+
+    companion object {
+        fun albumKey(albumId: Long) = "a$albumId"
+        fun userKey(id: String) = "u$id"
+    }
+}

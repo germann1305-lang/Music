@@ -25,7 +25,10 @@ data class Song(
     val folderName: String
         get() = folderPath.substringAfterLast('/').ifBlank { folderPath }
 
-    fun toMediaItem(): MediaItem = MediaItem.Builder()
+    /** Portada a mostrar: la personalizada del álbum (imagen o GIF) o la del archivo. */
+    fun artModel(covers: Map<String, File>): Any = covers[LibraryStore.albumKey(albumId)] ?: artUri
+
+    fun toMediaItem(covers: Map<String, File> = emptyMap(), artOverride: Uri? = null): MediaItem = MediaItem.Builder()
         .setMediaId(id.toString())
         .setUri(uri)
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
@@ -34,7 +37,7 @@ data class Song(
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(artUri)
+                .setArtworkUri(artOverride ?: covers[LibraryStore.albumKey(albumId)]?.let { Uri.fromFile(it) } ?: artUri)
                 .build()
         )
         .build()
