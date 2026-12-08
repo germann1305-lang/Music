@@ -8,18 +8,20 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import java.util.concurrent.Executors
 
-/** Widget de la pantalla de inicio: portada, canción actual y botones anterior / reproducir / siguiente. */
+/** Widget de la pantalla de inicio: portada, canción, onda con el avance y controles. */
 class PlayerWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         PlayerWidget.refreshFromSaved(context)
@@ -67,60 +69,50 @@ object PlayerWidget {
     const val ACTION_PLAY = "com.local.reproductor.WIDGET_PLAY"
     const val ACTION_NEXT = "com.local.reproductor.WIDGET_NEXT"
 
-    private val executor = Executors.newSingleThreadExecutor()
-    @Volatile private var lastArt: String? = null
-
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
 
+    private fun ids(ctx: Context): IntArray =
+        AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, PlayerWidgetProvider::class.java))
+
+    /** Redibuja todo el widget con el estado del reproductor. */
     fun push(ctx: Context, player: Player) {
         val md = player.mediaMetadata
         val title = md.title?.toString() ?: ""
         val artist = md.artist?.toString() ?: ""
-        val art = md.artworkUri
-        prefs(ctx).edit()
-            .putString("titulo", title)
-            .putString("artista", artist)
-            .putBoolean("sonando", player.isPlaying)
-            .putString("portada", art?.toString())
-            .apply()
-        render(ctx, title, artist, player.isPlaying, art)
+        prefs(ctx).edit().putString("titulo", title).putString("artista", artist).apply()
+        val ids = ids(ctx)
+        if (ids.isEmpty()) return
+        AppWidgetManager.getInstance(ctx).updateAppWidget(
+            ids, views(ctx, title, artist, player.isPlaying, player.currentPosition, player.duration)
+        )
+    }
+
+    /** Solo actualiza la onda y los tiempos (se llama cada segundo mientras suena). */
+    fun progress(ctx: Context, player: Player) {
+        val ids = ids(ctx)
+        if (ids.isEmpty()) return
+        val rv = RemoteViews(ctx.packageName, R.layout.widget_player)
+        setProgress(rv, player.currentPosition, player.duration)
+        AppWidgetManager.getInstance(ctx).partiallyUpdateAppWidget(ids, rv)
     }
 
     fun refreshFromSaved(ctx: Context) {
         val p = prefs(ctx)
-        render(
-            ctx,
-            p.getString("titulo", "") ?: "",
-            p.getString("artista", "") ?: "",
-            false,
-            p.getString("portada", null)?.let(Uri::parse),
+        val ids = ids(ctx)
+        if (ids.isEmpty()) return
+        AppWidgetManager.getInstance(ctx).updateAppWidget(
+            ids, views(ctx, p.getString("titulo", "") ?: "", p.getString("artista", "") ?: "", false, 0, 0)
         )
     }
 
-    private fun render(ctx: Context, title: String, artist: String, playing: Boolean, art: Uri?) {
-        val manager = AppWidgetManager.getInstance(ctx)
-        val ids = manager.getAppWidgetIds(ComponentName(ctx, PlayerWidgetProvider::class.java))
-        if (ids.isEmpty()) return
-        manager.updateAppWidget(ids, views(ctx, title, artist, playing, null))
-        val key = art?.toString()
-        lastArt = key
-        if (art != null) executor.execute {
-            val bmp = loadBitmap(ctx, art)
-            if (bmp != null && lastArt == key) {
-                manager.updateAppWidget(ids, views(ctx, title, artist, playing, bmp))
-            }
-        }
-    }
-
-    private fun views(ctx: Context, title: String, artist: String, playing: Boolean, art: Bitmap?) =
+    private fun views(ctx: Context, title: String, artist: String, playing: Boolean, pos: Long, dur: Long) =
         RemoteViews(ctx.packageName, R.layout.widget_player).apply {
             setTextViewText(R.id.w_title, title.ifBlank { "Reproductor" })
             setTextViewText(R.id.w_artist, artist.ifBlank { "Toca ▶ para reanudar" })
+            val art = NowState.artBitmap
             if (art != null) setImageViewBitmap(R.id.w_art, art) else setImageViewResource(R.id.w_art, R.drawable.ic_music)
-            setImageViewResource(
-                R.id.w_play,
-                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-            )
+            setImageViewResource(R.id.w_play, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
+            setProgress(this, pos, dur)
             setOnClickPendingIntent(R.id.w_prev, action(ctx, ACTION_PREV, 1))
             setOnClickPendingIntent(R.id.w_play, action(ctx, ACTION_PLAY, 2))
             setOnClickPendingIntent(R.id.w_next, action(ctx, ACTION_NEXT, 3))
@@ -133,19 +125,48 @@ object PlayerWidget {
             )
         }
 
+    private fun setProgress(rv: RemoteViews, pos: Long, dur: Long) {
+        val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+        rv.setImageViewBitmap(R.id.w_wave, waveBitmap(NowState.waveform.value?.bars, frac, NowState.accent.value))
+        rv.setTextViewText(R.id.w_pos, formatTime(pos))
+        rv.setTextViewText(R.id.w_dur, if (dur > 0) formatTime(dur) else "")
+    }
+
+    private const val WAVE_W = 640
+    private const val WAVE_H = 72
+    private const val WAVE_N = 56
+
+    /** Dibuja la onda: lo que ya sonó con el color de la portada y lo demás tenue. */
+    private fun waveBitmap(bars: FloatArray?, frac: Float, accent: Accent): Bitmap {
+        val bmp = Bitmap.createBitmap(WAVE_W, WAVE_H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val gap = 4f
+        val w = (WAVE_W - gap * (WAVE_N - 1)) / WAVE_N
+        val played = (WAVE_N * frac).toInt()
+        val rect = RectF()
+        for (i in 0 until WAVE_N) {
+            val v = bars?.let { it[i * it.size / WAVE_N] } ?: 0.15f
+            val h = (v * WAVE_H).coerceAtLeast(6f)
+            val x = i * (w + gap)
+            rect.set(x, (WAVE_H - h) / 2f, x + w, (WAVE_H + h) / 2f)
+            p.color = if (i < played) {
+                ColorUtils.blendARGB(accent.primary, accent.secondary, i / WAVE_N.toFloat())
+            } else Color.argb(56, 255, 255, 255)
+            c.drawRoundRect(rect, w / 2, w / 2, p)
+        }
+        if (frac > 0f) {
+            p.color = Color.WHITE
+            val x = WAVE_W * frac
+            c.drawRoundRect(RectF(x - 1.5f, 0f, x + 1.5f, WAVE_H.toFloat()), 1.5f, 1.5f, p)
+        }
+        return bmp
+    }
+
     private fun action(ctx: Context, action: String, code: Int): PendingIntent =
         PendingIntent.getBroadcast(
             ctx, code,
             Intent(ctx, WidgetActionReceiver::class.java).setAction(action),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-
-    private fun loadBitmap(ctx: Context, uri: Uri): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-    }.getOrNull()
 }

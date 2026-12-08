@@ -22,8 +22,13 @@ class LibraryStore(context: Context) {
     private val coversDir = File(ctx.filesDir, "portadas").apply { mkdirs() }
 
     var theme: ThemeMode
-        get() = runCatching { ThemeMode.valueOf(prefs.getString("tema", null)!!) }.getOrDefault(ThemeMode.SYSTEM)
+        get() = runCatching { ThemeMode.valueOf(prefs.getString("tema", null)!!) }.getOrDefault(ThemeMode.DARK)
         set(value) = prefs.edit().putString("tema", value.name).apply()
+
+    /** Mostrar el reproductor a pantalla completa sobre la pantalla de bloqueo. */
+    var lockScreenPlayer: Boolean
+        get() = prefs.getBoolean("bloqueo", true)
+        set(value) = prefs.edit().putBoolean("bloqueo", value).apply()
 
     fun albums(): List<UserAlbum> = runCatching {
         val arr = JSONArray(prefs.getString("albumes", "[]"))

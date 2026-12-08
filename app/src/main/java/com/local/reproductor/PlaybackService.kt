@@ -1,8 +1,14 @@
 package com.local.reproductor
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -24,6 +30,35 @@ import com.google.common.util.concurrent.ListenableFuture
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private lateinit var store: LibraryStore
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Mientras suena, actualiza la onda del widget cada segundo.
+    private val ticker = object : Runnable {
+        override fun run() {
+            val p = session?.player ?: return
+            if (p.isPlaying) {
+                PlayerWidget.progress(this@PlaybackService, p)
+                handler.postDelayed(this, 1000)
+            }
+        }
+    }
+
+    // Al apagar la pantalla mientras suena, prepara el reproductor de pantalla de bloqueo.
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val p = session?.player ?: return
+            if (!p.isPlaying || !store.lockScreenPlayer) return
+            if (!Settings.canDrawOverlays(context)) return
+            runCatching {
+                startActivity(
+                    Intent(context, LockScreenActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    )
+                )
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -63,11 +98,24 @@ class PlaybackService : MediaSessionService() {
                         Player.EVENT_TIMELINE_CHANGED,
                     )
                 ) {
+                    val item = p.currentMediaItem
+                    NowState.onSongChanged(
+                        this@PlaybackService,
+                        item?.mediaId?.toLongOrNull(),
+                        item?.localConfiguration?.uri ?: item?.requestMetadata?.mediaUri,
+                        p.mediaMetadata.artworkUri,
+                    ) { handler.post { session?.player?.let { PlayerWidget.push(this@PlaybackService, it) } } }
                     PlayerWidget.push(this@PlaybackService, p)
                     saveQueue(p)
+                    handler.removeCallbacks(ticker)
+                    if (p.isPlaying) handler.post(ticker)
                 }
             }
         })
+
+        ContextCompat.registerReceiver(
+            this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         val openApp = PendingIntent.getActivity(
             this, 0,
@@ -122,6 +170,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        runCatching { unregisterReceiver(screenOff) }
         session?.run {
             saveQueue(player)
             player.release()

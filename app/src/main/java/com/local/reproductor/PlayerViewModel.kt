@@ -57,6 +57,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val covers = _covers.asStateFlow()
 
     val spectrum = Spectrum.levels
+    val waveform = NowState.waveform
+    val accent = NowState.accent
+
+    private val _lockScreen = MutableStateFlow(store.lockScreenPlayer)
+    val lockScreen = _lockScreen.asStateFlow()
+
+    fun setLockScreen(on: Boolean) {
+        store.lockScreenPlayer = on
+        _lockScreen.value = on
+    }
+
+    /** De dónde viene la cola actual (álbum, artista, carpeta…). */
+    private val _source = MutableStateFlow("Tu música")
+    val source = _source.asStateFlow()
 
     private var controller: MediaController? = null
 
@@ -107,9 +121,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun playList(list: List<Song>, index: Int, shuffle: Boolean = false, artOverride: File? = null) {
+    fun playList(list: List<Song>, index: Int, shuffle: Boolean = false, artOverride: File? = null, source: String? = null) {
         val c = controller ?: return
         if (list.isEmpty()) return
+        if (source != null) _source.value = source
         c.shuffleModeEnabled = shuffle
         val override = artOverride?.let { Uri.fromFile(it) }
         c.setMediaItems(list.map { it.toMediaItem(_covers.value, override) }, index.coerceIn(0, list.lastIndex), 0L)
@@ -117,9 +132,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         c.play()
     }
 
-    fun shuffleAll(list: List<Song>, artOverride: File? = null) {
+    fun shuffleAll(list: List<Song>, artOverride: File? = null, source: String? = null) {
         if (list.isEmpty()) return
-        playList(list, list.indices.random(), shuffle = true, artOverride = artOverride)
+        playList(list, list.indices.random(), shuffle = true, artOverride = artOverride, source = source)
     }
 
     // ---- Tema ----
@@ -175,6 +190,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun next() { controller?.seekToNext() }
     fun previous() { controller?.seekToPrevious() }
     fun seekTo(ms: Long) { controller?.seekTo(ms); refresh() }
+    fun seekToFraction(f: Float) {
+        val d = _state.value.durationMs
+        if (d > 0) seekTo((d * f.coerceIn(0f, 1f)).toLong())
+    }
     fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
 
     fun cycleRepeat() {
