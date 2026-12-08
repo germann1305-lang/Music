@@ -16,7 +16,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val mode by vm.theme.collectAsState()
-            ReproductorTheme(mode) { App(vm) }
+            val gray by vm.grayCovers.collectAsState()
+            ReproductorTheme(mode, gray) { App(vm) }
         }
     }
 }

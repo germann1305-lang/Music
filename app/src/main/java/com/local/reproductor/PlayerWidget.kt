@@ -7,7 +7,9 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.os.Build
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -92,7 +94,7 @@ object PlayerWidget {
         val ids = ids(ctx)
         if (ids.isEmpty()) return
         val rv = RemoteViews(ctx.packageName, R.layout.widget_player)
-        setProgress(rv, player.currentPosition, player.duration)
+        setProgress(ctx, rv, player.currentPosition, player.duration)
         AppWidgetManager.getInstance(ctx).partiallyUpdateAppWidget(ids, rv)
     }
 
@@ -112,7 +114,10 @@ object PlayerWidget {
             val art = NowState.artBitmap
             if (art != null) setImageViewBitmap(R.id.w_art, art) else setImageViewResource(R.id.w_art, R.drawable.ic_music)
             setImageViewResource(R.id.w_play, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
-            setProgress(this, pos, dur)
+            setProgress(ctx, this, pos, dur)
+            if (Build.VERSION.SDK_INT >= 31) {
+                setColorStateList(R.id.w_play, "setBackgroundTintList", ColorStateList.valueOf(widgetAccent(ctx).primary))
+            }
             setOnClickPendingIntent(R.id.w_prev, action(ctx, ACTION_PREV, 1))
             setOnClickPendingIntent(R.id.w_play, action(ctx, ACTION_PLAY, 2))
             setOnClickPendingIntent(R.id.w_next, action(ctx, ACTION_NEXT, 3))
@@ -125,9 +130,14 @@ object PlayerWidget {
             )
         }
 
-    private fun setProgress(rv: RemoteViews, pos: Long, dur: Long) {
+    /** En Full Black la onda y el botón van en blanco y grises. */
+    private fun widgetAccent(ctx: Context): Accent =
+        if (LibraryStore(ctx).theme == ThemeMode.BLACK) Accent(Color.WHITE, Color.rgb(181, 181, 181))
+        else NowState.accent.value
+
+    private fun setProgress(ctx: Context, rv: RemoteViews, pos: Long, dur: Long) {
         val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-        rv.setImageViewBitmap(R.id.w_wave, waveBitmap(NowState.waveform.value?.bars, frac, NowState.accent.value))
+        rv.setImageViewBitmap(R.id.w_wave, waveBitmap(NowState.waveform.value?.bars, frac, widgetAccent(ctx)))
         rv.setTextViewText(R.id.w_pos, formatTime(pos))
         rv.setTextViewText(R.id.w_dur, if (dur > 0) formatTime(dur) else "")
     }

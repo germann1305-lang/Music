@@ -68,6 +68,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _lockScreen.value = on
     }
 
+    private val _grayCovers = MutableStateFlow(store.grayCovers)
+    val grayCovers = _grayCovers.asStateFlow()
+    fun setGrayCovers(on: Boolean) {
+        store.grayCovers = on
+        _grayCovers.value = on
+    }
+
+    val historyTick = NowState.historyTick
+    fun history() = store.history()
+    fun playCounts() = store.playCounts()
+
     /** De dónde viene la cola actual (álbum, artista, carpeta…). */
     private val _source = MutableStateFlow("Tu música")
     val source = _source.asStateFlow()
@@ -203,6 +214,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
+    }
+
+    /** Repetir solo la canción actual (bucle) o quitarlo. */
+    fun toggleLoopOne() {
+        val c = controller ?: return
+        c.repeatMode = if (c.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
     }
 
     fun cycleSpeed() {

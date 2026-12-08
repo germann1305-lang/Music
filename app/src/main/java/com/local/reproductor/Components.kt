@@ -32,6 +32,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,16 +63,23 @@ fun Artwork(model: Any?, size: Dp, radius: Dp = 12.dp, modifier: Modifier = Modi
         if (model != null) {
             AsyncImage(
                 model = model, contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                colorFilter = coverFilter(),
             )
         }
     }
 }
 
+/** Filtro de grises para portadas en Full Black (si está activado). */
+@Composable
+fun coverFilter(): ColorFilter? =
+    if (LocalGrayCovers.current) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+
 /** Fondo difuminado con la portada actual (como un resplandor de color). */
 @Composable
 fun BlurredBackdrop(model: Any?, modifier: Modifier = Modifier, strength: Float = 0.55f) {
     val bg = MaterialTheme.colorScheme.background
+    if (LocalFullBlack.current) return // Full Black: fondo negro puro
     Box(modifier) {
         if (model != null) {
             val m = if (Build.VERSION.SDK_INT >= 31) Modifier.blur(64.dp).alpha(strength) else Modifier.alpha(strength * 0.5f)
@@ -173,7 +182,7 @@ fun GradientPlayButton(playing: Boolean, size: Dp, onClick: () -> Unit) {
     Box(
         Modifier
             .size(size)
-            .shadow(18.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary, spotColor = MaterialTheme.colorScheme.primary)
+            .shadow(if (LocalFullBlack.current) 0.dp else 18.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary, spotColor = MaterialTheme.colorScheme.primary)
             .clip(CircleShape)
             .background(accentBrush()),
         contentAlignment = Alignment.Center

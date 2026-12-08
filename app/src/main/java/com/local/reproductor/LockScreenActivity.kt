@@ -62,7 +62,8 @@ class LockScreenActivity : ComponentActivity() {
         )
         setContent {
             val mode by vm.theme.collectAsStateWithLifecycle()
-            ReproductorTheme(mode) { LockPlayer(vm, onUnlock = ::unlock) }
+            val gray by vm.grayCovers.collectAsStateWithLifecycle()
+            ReproductorTheme(mode, gray) { LockPlayer(vm, onUnlock = ::unlock) }
         }
     }
 

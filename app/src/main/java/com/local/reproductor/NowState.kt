@@ -45,6 +45,11 @@ object NowState {
     private val _waveform = MutableStateFlow<Waveform?>(null)
     val waveform: StateFlow<Waveform?> = _waveform.asStateFlow()
 
+    /** Cambia cada vez que se registra una reproducción (para refrescar Inicio). */
+    private val _historyTick = MutableStateFlow(0)
+    val historyTick: StateFlow<Int> = _historyTick.asStateFlow()
+    fun historyChanged() { _historyTick.value++ }
+
     @Volatile var artBitmap: Bitmap? = null
         private set
 

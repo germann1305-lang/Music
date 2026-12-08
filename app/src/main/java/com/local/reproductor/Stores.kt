@@ -6,8 +6,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("Según el sistema"), LIGHT("Claro"), DARK("Oscuro")
+enum class ThemeMode(val label: String, val desc: String) {
+    COVER("Color de portada", "Oscuro; los colores cambian con cada álbum"),
+    BLACK("Full Black", "Solo negro, blanco y grises"),
+    LIGHT("Claro", "Fondo claro con acentos de la portada"),
 }
 
 /** Álbum creado por el usuario. */
@@ -22,8 +24,31 @@ class LibraryStore(context: Context) {
     private val coversDir = File(ctx.filesDir, "portadas").apply { mkdirs() }
 
     var theme: ThemeMode
-        get() = runCatching { ThemeMode.valueOf(prefs.getString("tema", null)!!) }.getOrDefault(ThemeMode.DARK)
+        get() = runCatching { ThemeMode.valueOf(prefs.getString("tema", null)!!) }.getOrDefault(ThemeMode.COVER)
         set(value) = prefs.edit().putString("tema", value.name).apply()
+
+    /** En Full Black, mostrar también las portadas en grises. */
+    var grayCovers: Boolean
+        get() = prefs.getBoolean("portadas_grises", false)
+        set(value) = prefs.edit().putBoolean("portadas_grises", value).apply()
+
+    /** Historial (más reciente primero) y conteo de reproducciones. */
+    fun history(): List<Long> =
+        prefs.getString("historial", "")!!.split(",").mapNotNull { it.toLongOrNull() }
+
+    fun playCounts(): Map<Long, Int> = runCatching {
+        val o = JSONObject(prefs.getString("conteo", "{}")!!)
+        o.keys().asSequence().associate { it.toLong() to o.getInt(it) }
+    }.getOrDefault(emptyMap())
+
+    fun recordPlay(songId: Long) {
+        val h = (listOf(songId) + history().filter { it != songId }).take(60)
+        val counts = playCounts().toMutableMap()
+        counts[songId] = (counts[songId] ?: 0) + 1
+        val o = JSONObject()
+        counts.forEach { (k, v) -> o.put(k.toString(), v) }
+        prefs.edit().putString("historial", h.joinToString(",")).putString("conteo", o.toString()).apply()
+    }
 
     /** Mostrar el reproductor a pantalla completa sobre la pantalla de bloqueo. */
     var lockScreenPlayer: Boolean

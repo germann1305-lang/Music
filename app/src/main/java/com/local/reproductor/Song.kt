@@ -18,6 +18,7 @@ data class Song(
     val track: Int,
     val uri: Uri,
     val folderPath: String,
+    val dateAdded: Long = 0,
 ) {
     val artUri: Uri
         get() = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
@@ -58,6 +59,7 @@ object MusicRepository {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.DATE_ADDED,
         )
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val songs = mutableListOf<Song>()
@@ -73,6 +75,7 @@ object MusicRepository {
             val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val trackCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
             val dataCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            val addedCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
             while (c.moveToNext()) {
                 val id = c.getLong(idCol)
                 val path = c.getString(dataCol) ?: ""
@@ -87,6 +90,7 @@ object MusicRepository {
                     track = c.getInt(trackCol) % 1000,
                     uri = ContentUris.withAppendedId(collection, id),
                     folderPath = File(path).parent ?: "",
+                    dateAdded = c.getLong(addedCol),
                 )
             }
         }
