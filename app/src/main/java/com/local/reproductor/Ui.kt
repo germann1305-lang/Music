@@ -95,6 +95,20 @@ private data class Group(
 
 private data class Screen(val tab: NavTab, val open: String?)
 
+/** Canciones marcadas en modo selección (null = no se está seleccionando). Conserva el orden en que se marcaron. */
+private class Selection {
+    var ids by mutableStateOf<Set<Long>?>(null)
+    val active get() = ids != null
+    fun toggle(id: Long) {
+        val cur = ids ?: emptySet()
+        ids = if (id in cur) cur - id else cur + id
+    }
+    fun start(id: Long? = null) { ids = if (id == null) emptySet() else setOf(id) }
+    fun clear() { ids = null }
+}
+
+private val LocalSelection = staticCompositionLocalOf { Selection() }
+
 /** Canción con el menú abierto; albumId si se abrió desde un álbum propio. */
 private data class SongMenu(val song: Song, val albumId: String? = null, val albumName: String? = null)
 
@@ -145,7 +159,9 @@ fun App(vm: PlayerViewModel) {
     var showEq by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var songMenu by remember { mutableStateOf<SongMenu?>(null) }
-    var addToAlbum by remember { mutableStateOf<Song?>(null) }
+    var addToAlbum by remember { mutableStateOf<Pair<String, List<Long>>?>(null) }
+    val selection = remember { Selection() }
+    LaunchedEffect(openKey, tab) { selection.clear() }
     var newAlbumFor by remember { mutableStateOf<List<Long>?>(null) }
     var coverFor by remember { mutableStateOf<Song?>(null) }
     val accentColor by vm.accentColor.collectAsStateWithLifecycle()
@@ -167,8 +183,9 @@ fun App(vm: PlayerViewModel) {
 
     val groups = remember(songs, userAlbums, history, counts) { buildGroups(songs, userAlbums, history, counts) }
 
-    BackHandler(enabled = showEq || showStats || showPlayer || showSettings || openKey != null || tab != NavTab.HOME) {
+    BackHandler(enabled = selection.active || showEq || showStats || showPlayer || showSettings || openKey != null || tab != NavTab.HOME) {
         when {
+            selection.active && !showPlayer && !showEq && !showStats && !showSettings -> selection.clear()
             showEq -> showEq = false
             showStats -> showStats = false
             showPlayer -> showPlayer = false
@@ -183,19 +200,20 @@ fun App(vm: PlayerViewModel) {
             menu = m,
             hasCover = m.song.hasOwnCover(covers),
             covers = covers,
-            onAddToAlbum = { addToAlbum = m.song; songMenu = null },
+            onAddToAlbum = { addToAlbum = "Agregar \"${m.song.title}\" a…" to listOf(m.song.id); songMenu = null },
+            onSelectMany = { selection.start(m.song.id); songMenu = null; showPlayer = false },
             onPickCover = { coverFor = m.song; songMenu = null; pickSongCover.launch("image/*") },
             onRemoveCover = { vm.removeSongCover(m.song); songMenu = null },
             onRemoveFromAlbum = { m.albumId?.let { vm.removeFromAlbum(it, m.song.id) }; songMenu = null },
             onDismiss = { songMenu = null },
         )
     }
-    addToAlbum?.let { song ->
+    addToAlbum?.let { (title, ids) ->
         AddToAlbumDialog(
-            song = song,
+            title = title,
             albums = userAlbums,
-            onPick = { vm.addToAlbum(it.id, listOf(song.id)); addToAlbum = null },
-            onNew = { newAlbumFor = listOf(song.id); addToAlbum = null },
+            onPick = { vm.addToAlbum(it.id, ids); addToAlbum = null; selection.clear() },
+            onNew = { newAlbumFor = ids; addToAlbum = null; selection.clear() },
             onDismiss = { addToAlbum = null },
         )
     }
@@ -214,6 +232,7 @@ fun App(vm: PlayerViewModel) {
     val open: (String) -> Unit = { openKey = it }
     val createAlbum = { newAlbumFor = emptyList() }
 
+    CompositionLocalProvider(LocalSelection provides selection) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             if (!granted) PermissionNeeded { launcher.launch(perms) }
@@ -256,11 +275,31 @@ fun App(vm: PlayerViewModel) {
 
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 AnimatedVisibility(
-                    visible = st.currentId != null && granted,
+                    visible = st.currentId != null && granted && !selection.active,
                     enter = slideInVertically(spring(dampingRatio = 0.8f)) { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
                 ) {
                     MiniPlayer(st, vm) { showPlayer = true }
+                }
+                AnimatedVisibility(
+                    visible = selection.active,
+                    enter = slideInVertically(spring(dampingRatio = 0.75f)) { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                ) {
+                    val ids = selection.ids.orEmpty().toList()
+                    val inAlbum = openKey?.takeIf { it.startsWith("u:") }?.let { groups[it] }
+                    SelectionBar(
+                        count = ids.size,
+                        onCancel = selection::clear,
+                        onPlay = {
+                            val list = ids.mapNotNull { songsById[it] }
+                            vm.playList(list, 0, source = "Tu selección"); selection.clear()
+                        },
+                        onAdd = { addToAlbum = "Agregar ${ids.size} canciones a…" to ids },
+                        onRemove = inAlbum?.userAlbumId?.let { albumId ->
+                            { ids.forEach { vm.removeFromAlbum(albumId, it) }; selection.clear() }
+                        },
+                    )
                 }
                 NavBar(tab) { t -> openKey = null; tab = t }
             }
@@ -311,6 +350,7 @@ fun App(vm: PlayerViewModel) {
                 EqualizerScreen(onBack = { showEq = false })
             }
         }
+    }
     }
 }
 
@@ -512,17 +552,41 @@ private fun SongRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(14.dp)
-    val bg by animateColorAsState(if (current) cs.surfaceContainer else Color.Transparent, label = "fila")
+    val sel = LocalSelection.current
+    val selecting = sel.active
+    val checked = sel.ids?.contains(song.id) == true
+    val bg by animateColorAsState(
+        when {
+            checked -> cs.primary.copy(alpha = 0.16f)
+            current && !selecting -> cs.surfaceContainer
+            else -> Color.Transparent
+        }, label = "fila"
+    )
     Row(
         modifier
             .padding(horizontal = 10.dp, vertical = 1.dp)
             .fillMaxWidth()
             .clip(shape)
             .background(bg)
-            .pressable(onLongClick = onLongClick, onClick = onClick)
+            .pressable(
+                onLongClick = if (selecting) ({ sel.toggle(song.id) }) else onLongClick,
+                onClick = if (selecting) ({ sel.toggle(song.id) }) else onClick,
+            )
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        AnimatedVisibility(selecting, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+            val dot by animateColorAsState(if (checked) cs.primary else Color.Transparent, label = "marca")
+            Box(
+                Modifier.padding(end = 12.dp).size(24.dp).clip(CircleShape).background(dot)
+                    .border(2.dp, if (checked) cs.primary else cs.onSurfaceVariant, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                val tick by animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = 0.5f), label = "palomita")
+                Icon(Icons.Filled.Check, null, tint = cs.onPrimary,
+                    modifier = Modifier.size(16.dp).graphicsLayer { scaleX = tick; scaleY = tick; alpha = tick })
+            }
+        }
         if (leading != null) {
             Text(leading, style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant,
                 modifier = Modifier.width(28.dp))
@@ -1066,8 +1130,17 @@ private fun GroupDetail(
                 IconButton(onClick = { if (g.songs.isNotEmpty()) vm.shuffleAll(g.songs, override, g.title) }) {
                     Icon(Icons.Filled.Shuffle, "Aleatorio")
                 }
+                val sel = LocalSelection.current
+                IconButton(onClick = { if (sel.active) sel.clear() else sel.start() }) {
+                    Icon(Icons.Filled.Checklist, "Seleccionar varias", tint = if (sel.active) cs.primary else cs.onSurface)
+                }
                 Spacer(Modifier.weight(1f))
-                if (g.userAlbumId != null) OutlinedButton(onClick = { adding = true }) {
+                if (sel.active) {
+                    val all = g.songs.isNotEmpty() && sel.ids?.size == g.songs.size
+                    OutlinedButton(onClick = { sel.ids = if (all) emptySet() else g.songs.map { it.id }.toSet() }) {
+                        Text(if (all) "Ninguna" else "Todas")
+                    }
+                } else if (g.userAlbumId != null) OutlinedButton(onClick = { adding = true }) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Agregar")
                 } else if (g.coverKey != null && customCover == null) OutlinedButton(onClick = { pickCover.launch("image/*") }) {
                     Icon(Icons.Filled.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Portada o GIF")
@@ -1548,6 +1621,7 @@ private fun SongActionsSheet(
     onPickCover: () -> Unit,
     onRemoveCover: () -> Unit,
     onRemoveFromAlbum: () -> Unit,
+    onSelectMany: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1566,6 +1640,7 @@ private fun SongActionsSheet(
                 "Solo esta canción; las demás no cambian.", onPickCover)
             if (hasCover) SheetAction(Icons.Filled.HideImage, "Quitar portada de esta canción", "Vuelve a la portada original.", onRemoveCover)
             SheetAction(Icons.Filled.PlaylistAdd, "Agregar a un álbum", null, onAddToAlbum)
+            SheetAction(Icons.Filled.Checklist, "Seleccionar varias", "Marca más canciones y agrégalas juntas a un álbum.", onSelectMany)
             if (menu.albumId != null) SheetAction(Icons.Filled.RemoveCircleOutline, "Quitar de \"${menu.albumName}\"", null, onRemoveFromAlbum)
         }
     }
@@ -1610,5 +1685,50 @@ private fun StatsCard(counts: Int, modifier: Modifier, onClick: () -> Unit) {
             )
         }
         Icon(Icons.Filled.ChevronRight, null, tint = cs.onPrimary)
+    }
+}
+
+/** Barra inferior del modo selección. */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    onCancel: () -> Unit,
+    onPlay: () -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .shadow(14.dp, shape)
+            .clip(shape)
+            .background(cs.surfaceContainerHigh)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, "Cancelar selección") }
+        AnimatedContent(targetState = count, label = "conteo",
+            transitionSpec = { (slideInVertically { -it } + fadeIn()) togetherWith (slideOutVertically { it } + fadeOut()) }
+        ) { n ->
+            Text(if (n == 1) "1 seleccionada" else "$n seleccionadas", fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.weight(1f))
+        val enabled = count > 0
+        IconButton(onClick = onPlay, enabled = enabled) { Icon(Icons.Filled.PlayArrow, "Reproducir selección") }
+        if (onRemove != null) IconButton(onClick = onRemove, enabled = enabled) {
+            Icon(Icons.Filled.RemoveCircleOutline, "Quitar del álbum")
+        }
+        Button(
+            onClick = onAdd, enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            modifier = Modifier.padding(end = 6.dp).height(38.dp)
+        ) {
+            Icon(Icons.Filled.PlaylistAdd, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Agregar")
+        }
     }
 }

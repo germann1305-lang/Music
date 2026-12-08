@@ -33,7 +33,7 @@ internal fun NameDialog(title: String, initial: String, onDone: (String) -> Unit
 
 @Composable
 internal fun AddToAlbumDialog(
-    song: Song,
+    title: String,
     albums: List<UserAlbum>,
     onPick: (UserAlbum) -> Unit,
     onNew: () -> Unit,
@@ -41,7 +41,7 @@ internal fun AddToAlbumDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Agregar \"${song.title}\" a…", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 item {
