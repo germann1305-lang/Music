@@ -38,6 +38,7 @@ class PlaybackService : MediaSessionService() {
             val p = session?.player ?: return
             if (p.isPlaying) {
                 PlayerWidget.progress(this@PlaybackService, p)
+                Headphones.tick(this@PlaybackService)
                 handler.postDelayed(this, 1000)
             }
         }
@@ -90,9 +91,14 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         Eq.attach(this, player.audioSessionId)
+        SleepTimer.player = player
 
         player.addListener(object : Player.Listener {
             private var lastCounted: String? = null
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.onPausedAtEnd()
+            }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 Eq.attach(this@PlaybackService, audioSessionId)
@@ -191,6 +197,9 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(ticker)
         runCatching { unregisterReceiver(screenOff) }
         Eq.release()
+        SleepTimer.cancel()
+        SleepTimer.player = null
+        Headphones.flush(this)
         session?.run {
             saveQueue(player)
             player.release()

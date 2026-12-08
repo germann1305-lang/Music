@@ -157,6 +157,17 @@ fun App(vm: PlayerViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(false) }
     var showEq by rememberSaveable { mutableStateOf(false) }
+    var showPhones by rememberSaveable { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    val phones by rememberHeadphones()
+    var popupPhones by remember { mutableStateOf<Phones?>(null) }
+    var lastPhones by remember { mutableStateOf(phones?.name) }
+    LaunchedEffect(phones?.name) {
+        val name = phones?.name
+        if (name != null && name != lastPhones && !showPhones) popupPhones = phones
+        if (name == null) popupPhones = null
+        lastPhones = name
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var songMenu by remember { mutableStateOf<SongMenu?>(null) }
     var addToAlbum by remember { mutableStateOf<Pair<String, List<Long>>?>(null) }
@@ -183,10 +194,11 @@ fun App(vm: PlayerViewModel) {
 
     val groups = remember(songs, userAlbums, history, counts) { buildGroups(songs, userAlbums, history, counts) }
 
-    BackHandler(enabled = selection.active || showEq || showStats || showPlayer || showSettings || openKey != null || tab != NavTab.HOME) {
+    BackHandler(enabled = selection.active || showPhones || showEq || showStats || showPlayer || showSettings || openKey != null || tab != NavTab.HOME) {
         when {
-            selection.active && !showPlayer && !showEq && !showStats && !showSettings -> selection.clear()
+            selection.active && !showPlayer && !showPhones && !showEq && !showStats && !showSettings -> selection.clear()
             showEq -> showEq = false
+            showPhones -> showPhones = false
             showStats -> showStats = false
             showPlayer -> showPlayer = false
             showSettings -> showSettings = false
@@ -260,6 +272,7 @@ fun App(vm: PlayerViewModel) {
                         groups, songs, covers, st, vm, onOpen = open,
                         onSettings = { showSettings = true }, onCreateAlbum = createAlbum, onSongMenu = { songMenu = SongMenu(it) },
                         lockBanner = lockOn && !canOverlay, onLockBanner = askOverlay,
+                        phones = phones, onPhones = { showPhones = true },
                         onStats = { showStats = true },
                     )
                     s.tab == NavTab.SEARCH -> SearchScreen(
@@ -331,8 +344,30 @@ fun App(vm: PlayerViewModel) {
             ) {
                 NowPlaying(st, vm, onClose = { showPlayer = false }, onMore = {
                     st.currentId?.toLongOrNull()?.let { songsById[it] }?.let { songMenu = SongMenu(it) }
-                }, onEq = { showEq = true })
+                }, onEq = { showEq = true }, onPhones = { showPhones = true }, onSleep = { showSleep = true },
+                    phonesIcon = phonesIcon(phones))
             }
+
+            AnimatedVisibility(
+                visible = popupPhones != null,
+                enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)) { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                popupPhones?.let { pp ->
+                    HeadphonesPopup(pp, onOpen = { popupPhones = null; showPhones = true }, onDismiss = { popupPhones = null })
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showPhones,
+                enter = slideInVertically(tween(360)) { it } + fadeIn(),
+                exit = slideOutVertically(tween(280)) { it } + fadeOut(),
+            ) {
+                HeadphonesScreen(onBack = { showPhones = false }, onEq = { showEq = true })
+            }
+
+            if (showSleep) SleepSheet(onDismiss = { showSleep = false })
 
             AnimatedVisibility(
                 visible = showStats,
@@ -648,6 +683,8 @@ private fun HomeScreen(
     lockBanner: Boolean = false,
     onLockBanner: () -> Unit = {},
     onStats: () -> Unit = {},
+    phones: Phones? = null,
+    onPhones: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val black = LocalFullBlack.current
@@ -675,6 +712,9 @@ private fun HomeScreen(
                 Column(Modifier.statusBarsPadding().padding(top = 8.dp)) {
                     Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(greeting(), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f).rise())
+                        IconButton(onClick = onPhones) {
+                            Icon(phonesIcon(phones), "Audífonos", tint = if (phones != null) cs.primary else cs.onSurfaceVariant)
+                        }
                         IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Ajustes") }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -1412,7 +1452,10 @@ private fun MiniPlayer(st: PlayerUiState, vm: PlayerViewModel, onOpen: () -> Uni
 // ───────────────────────── Reproduciendo ─────────────────────────
 
 @Composable
-private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Unit, onMore: () -> Unit, onEq: () -> Unit) {
+private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Unit, onMore: () -> Unit, onEq: () -> Unit,
+    onPhones: () -> Unit, onSleep: () -> Unit, phonesIcon: ImageVector,
+) {
+    val sleep by SleepTimer.state.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     val wave by vm.waveform.collectAsStateWithLifecycle()
     val source by vm.source.collectAsStateWithLifecycle()
@@ -1444,6 +1487,7 @@ private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Un
                     Text("REPRODUCIENDO DESDE", fontSize = 11.sp, letterSpacing = 1.5.sp, color = cs.onSurfaceVariant)
                     Text(source, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                IconButton(onClick = onPhones) { Icon(phonesIcon, "Audífonos") }
                 IconButton(onClick = onMore) { Icon(Icons.Filled.MoreVert, "Opciones de la canción") }
             }
             Spacer(Modifier.height(16.dp))
@@ -1515,13 +1559,17 @@ private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Un
             }
             Spacer(Modifier.height(12.dp))
             PlayerControls(st, vm)
+            SleepCountdown(sleep)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = vm::cycleSpeed, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.height(34.dp)) {
-                    Text("Velocidad ${"%.2f".format(st.speed).trimEnd('0').trimEnd('.')}x", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                    Text("${"%.2f".format(st.speed).trimEnd('0').trimEnd('.')}x", fontSize = 12.sp, color = cs.onSurfaceVariant)
                 }
                 OutlinedButton(onClick = onEq, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(34.dp)) {
                     Icon(Icons.Filled.GraphicEq, "Ecualizador", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = onSleep, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(34.dp)) {
+                    Icon(Icons.Filled.Bedtime, "Modo dormir", Modifier.size(18.dp), tint = if (sleep.active) cs.primary else cs.onSurfaceVariant)
                 }
                 val loopBg by animateColorAsState(if (loopOne) cs.primary else Color.Transparent, label = "bucle")
                 val loopFg by animateColorAsState(if (loopOne) cs.onPrimary else cs.onSurfaceVariant, label = "bucleTexto")
