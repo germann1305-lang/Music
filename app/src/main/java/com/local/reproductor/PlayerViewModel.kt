@@ -78,6 +78,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val historyTick = NowState.historyTick
     fun history() = store.history()
     fun playCounts() = store.playCounts()
+    fun playLog() = store.playLog()
 
     /** De dónde viene la cola actual (álbum, artista, carpeta…). */
     private val _source = MutableStateFlow("Tu música")

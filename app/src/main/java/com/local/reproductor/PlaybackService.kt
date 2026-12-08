@@ -89,8 +89,19 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
+        Eq.attach(this, player.audioSessionId)
+
         player.addListener(object : Player.Listener {
+            private var lastCounted: String? = null
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                Eq.attach(this@PlaybackService, audioSessionId)
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Cambiar solo la portada de la canción actual no cuenta como otra reproducción.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && mediaItem?.mediaId == lastCounted) return
+                lastCounted = mediaItem?.mediaId
                 mediaItem?.mediaId?.toLongOrNull()?.let { id ->
                     store.recordPlay(id)
                     NowState.historyChanged()
@@ -179,6 +190,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         runCatching { unregisterReceiver(screenOff) }
+        Eq.release()
         session?.run {
             saveQueue(player)
             player.release()

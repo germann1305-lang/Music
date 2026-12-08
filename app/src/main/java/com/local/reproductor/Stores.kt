@@ -53,7 +53,18 @@ class LibraryStore(context: Context) {
         val o = JSONObject()
         counts.forEach { (k, v) -> o.put(k.toString(), v) }
         prefs.edit().putString("historial", h.joinToString(",")).putString("conteo", o.toString()).apply()
+        runCatching { File(ctx.filesDir, "reproducciones.csv").appendText("${System.currentTimeMillis()},$songId\n") }
     }
+
+    /** Registro de cada reproducción: (momento en ms, id de la canción). */
+    fun playLog(): List<Pair<Long, Long>> = runCatching {
+        File(ctx.filesDir, "reproducciones.csv").readLines().mapNotNull { line ->
+            val p = line.split(',')
+            val t = p.getOrNull(0)?.toLongOrNull()
+            val id = p.getOrNull(1)?.toLongOrNull()
+            if (t != null && id != null) t to id else null
+        }
+    }.getOrDefault(emptyList())
 
     /** Mostrar el reproductor a pantalla completa sobre la pantalla de bloqueo. */
     var lockScreenPlayer: Boolean

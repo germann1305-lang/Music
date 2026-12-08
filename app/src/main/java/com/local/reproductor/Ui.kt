@@ -141,6 +141,8 @@ fun App(vm: PlayerViewModel) {
     var openKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
+    var showEq by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var songMenu by remember { mutableStateOf<SongMenu?>(null) }
     var addToAlbum by remember { mutableStateOf<Song?>(null) }
@@ -165,8 +167,10 @@ fun App(vm: PlayerViewModel) {
 
     val groups = remember(songs, userAlbums, history, counts) { buildGroups(songs, userAlbums, history, counts) }
 
-    BackHandler(enabled = showPlayer || showSettings || openKey != null || tab != NavTab.HOME) {
+    BackHandler(enabled = showEq || showStats || showPlayer || showSettings || openKey != null || tab != NavTab.HOME) {
         when {
+            showEq -> showEq = false
+            showStats -> showStats = false
             showPlayer -> showPlayer = false
             showSettings -> showSettings = false
             openKey != null -> openKey = null
@@ -237,6 +241,7 @@ fun App(vm: PlayerViewModel) {
                         groups, songs, covers, st, vm, onOpen = open,
                         onSettings = { showSettings = true }, onCreateAlbum = createAlbum, onSongMenu = { songMenu = SongMenu(it) },
                         lockBanner = lockOn && !canOverlay, onLockBanner = askOverlay,
+                        onStats = { showStats = true },
                     )
                     s.tab == NavTab.SEARCH -> SearchScreen(
                         query, { query = it }, songs, groups, covers, st, vm, onOpen = open,
@@ -244,7 +249,7 @@ fun App(vm: PlayerViewModel) {
                     )
                     else -> LibraryScreen(
                         groups, covers, filter, onFilter = { filter = it }, onOpen = open,
-                        onCreate = createAlbum, onSettings = { showSettings = true },
+                        onCreate = createAlbum, onSettings = { showSettings = true }, onStats = { showStats = true },
                     )
                 }
             }
@@ -275,6 +280,7 @@ fun App(vm: PlayerViewModel) {
                     lockMissing = lockOn && !canOverlay, onFixLock = askOverlay,
                     accentColor = accentColor, onAccent = vm::setAccentColor,
                     gray = gray, onGray = vm::setGrayCovers,
+                    onEq = { showEq = true },
                     onBack = { showSettings = false },
                 )
             }
@@ -286,7 +292,23 @@ fun App(vm: PlayerViewModel) {
             ) {
                 NowPlaying(st, vm, onClose = { showPlayer = false }, onMore = {
                     st.currentId?.toLongOrNull()?.let { songsById[it] }?.let { songMenu = SongMenu(it) }
-                })
+                }, onEq = { showEq = true })
+            }
+
+            AnimatedVisibility(
+                visible = showStats,
+                enter = slideInHorizontally(tween(320)) { it } + fadeIn(),
+                exit = slideOutHorizontally(tween(260)) { it } + fadeOut(),
+            ) {
+                StatsScreen(vm, songs, covers, onBack = { showStats = false })
+            }
+
+            AnimatedVisibility(
+                visible = showEq,
+                enter = slideInVertically(tween(340)) { it } + fadeIn(),
+                exit = slideOutVertically(tween(280)) { it } + fadeOut(),
+            ) {
+                EqualizerScreen(onBack = { showEq = false })
             }
         }
     }
@@ -357,7 +379,7 @@ private fun listIcon(key: String): ImageVector = when (key) {
     K_ADDED -> Icons.Filled.NewReleases
     K_MOST -> Icons.Filled.Whatshot
     K_RECENT -> Icons.Filled.History
-    else -> Icons.Filled.Favorite
+    else -> Icons.Filled.MusicNote
 }
 
 private fun greeting(): String {
@@ -373,7 +395,7 @@ private fun greeting(): String {
 // ───────────────────────── Animaciones ─────────────────────────
 
 /** Al aparecer, sube y se desvanece suavemente (escalonado por índice). */
-private fun Modifier.rise(index: Int = 0): Modifier = composed {
+internal fun Modifier.rise(index: Int = 0): Modifier = composed {
     val a = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         delay(35L * index.coerceAtMost(8))
@@ -387,7 +409,7 @@ private fun Modifier.rise(index: Int = 0): Modifier = composed {
 
 /** Clic con un pequeño "hundimiento" al presionar. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.pressable(onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier = composed {
+internal fun Modifier.pressable(onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val s by animateFloatAsState(if (pressed) 0.95f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "press")
@@ -420,7 +442,7 @@ private fun GroupThumb(g: Group, covers: Map<String, File>, size: Dp, modifier: 
 }
 
 @Composable
-private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainer, label = "pill")
     val fg by animateColorAsState(if (selected) cs.onPrimary else cs.onSurface, label = "pillText")
@@ -451,7 +473,7 @@ private fun PermissionNeeded(onRequest: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState(text: String) {
+internal fun EmptyState(text: String) {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -475,7 +497,7 @@ private fun GradientPill(text: String, icon: ImageVector, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text, style = MaterialTheme.typography.titleLarge,
         modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 12.dp)
@@ -561,6 +583,7 @@ private fun HomeScreen(
     onSongMenu: (Song) -> Unit,
     lockBanner: Boolean = false,
     onLockBanner: () -> Unit = {},
+    onStats: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val black = LocalFullBlack.current
@@ -606,6 +629,7 @@ private fun HomeScreen(
             }
         }
         if (lockBanner) item { LockBanner(onLockBanner) }
+        if (songs.isNotEmpty()) item { StatsCard(counts = groups[K_MOST]?.songs?.size ?: 0, modifier = Modifier.rise(2), onClick = onStats) }
         if (songs.isEmpty()) {
             item { EmptyState("No encontré música en el teléfono todavía.") }
             return@LazyColumn
@@ -772,7 +796,7 @@ private fun SearchScreen(
                     Category("Agregadas recientemente", palette[4], Icons.Filled.NewReleases) { onOpen(K_ADDED) },
                     Category("Más escuchadas", palette[5], Icons.Filled.Whatshot) { onOpen(K_MOST) },
                     Category("Escuchadas recientemente", palette[6], Icons.Filled.History) { onOpen(K_RECENT) },
-                    Category("Todas las canciones", palette[7], Icons.Filled.Favorite) { onOpen(K_ALL) },
+                    Category("Todas las canciones", palette[7], Icons.Filled.LibraryMusic) { onOpen(K_ALL) },
                 )
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -846,6 +870,7 @@ private fun LibraryScreen(
     onOpen: (String) -> Unit,
     onCreate: () -> Unit,
     onSettings: () -> Unit,
+    onStats: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val list = remember(groups, filter) {
@@ -883,6 +908,21 @@ private fun LibraryScreen(
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = ListBottomPadding)) {
             if (filter == null) {
+                item(key = "resumen") {
+                    Row(
+                        Modifier.fillMaxWidth().pressable(onClick = onStats).padding(horizontal = 20.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(60.dp).clip(RoundedCornerShape(9.dp)).background(accentBrush()), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Insights, null, tint = cs.onPrimary, modifier = Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Tu resumen", style = MaterialTheme.typography.titleMedium)
+                            Text("Cuántas veces escuchaste cada canción", fontSize = 13.sp, color = cs.onSurfaceVariant)
+                        }
+                    }
+                }
                 listOf(K_ALL, K_ADDED, K_MOST).forEachIndexed { i, k ->
                     groups[k]?.let { g -> item(key = k) { LibRow(g, covers, Modifier.rise(i)) { onOpen(k) } } }
                 }
@@ -1066,6 +1106,7 @@ private fun SettingsScreen(
     onFixLock: () -> Unit,
     accentColor: Int,
     onAccent: (Int) -> Unit,
+    onEq: () -> Unit,
     onBack: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1091,6 +1132,19 @@ private fun SettingsScreen(
                     "En Full Black, también las portadas y los GIF se ven en blanco y negro.",
                     gray, onGray,
                 )
+            }
+            SectionTitle("Sonido")
+            Row(
+                Modifier.fillMaxWidth().pressable(onClick = onEq).padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.GraphicEq, null, tint = cs.primary)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Ecualizador", fontWeight = FontWeight.SemiBold)
+                    Text("Ajusta graves, medios y agudos, o usa un preajuste.", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                }
+                Icon(Icons.Filled.ChevronRight, null, tint = cs.onSurfaceVariant)
             }
             SectionTitle("Pantalla de bloqueo")
             SettingSwitch(
@@ -1264,7 +1318,7 @@ private fun MiniPlayer(st: PlayerUiState, vm: PlayerViewModel, onOpen: () -> Uni
 // ───────────────────────── Reproduciendo ─────────────────────────
 
 @Composable
-private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Unit, onMore: () -> Unit) {
+private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Unit, onMore: () -> Unit, onEq: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val wave by vm.waveform.collectAsStateWithLifecycle()
     val source by vm.source.collectAsStateWithLifecycle()
@@ -1371,6 +1425,9 @@ private fun NowPlaying(st: PlayerUiState, vm: PlayerViewModel, onClose: () -> Un
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = vm::cycleSpeed, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.height(34.dp)) {
                     Text("Velocidad ${"%.2f".format(st.speed).trimEnd('0').trimEnd('.')}x", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = onEq, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(34.dp)) {
+                    Icon(Icons.Filled.GraphicEq, "Ecualizador", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                 }
                 val loopBg by animateColorAsState(if (loopOne) cs.primary else Color.Transparent, label = "bucle")
                 val loopFg by animateColorAsState(if (loopOne) cs.onPrimary else cs.onSurfaceVariant, label = "bucleTexto")
@@ -1526,5 +1583,32 @@ private fun SheetAction(icon: ImageVector, title: String, desc: String?, onClick
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             if (desc != null) Text(desc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/** Tarjeta de Inicio que abre "Tu resumen". */
+@Composable
+private fun StatsCard(counts: Int, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(accentBrush())
+            .pressable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.Insights, null, tint = cs.onPrimary, modifier = Modifier.size(34.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Tu resumen", color = cs.onPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+                if (counts == 0) "Escucha música y mira aquí tus favoritas" else "Tus canciones, artistas y minutos más escuchados",
+                color = cs.onPrimary.copy(alpha = 0.8f), fontSize = 13.sp
+            )
+        }
+        Icon(Icons.Filled.ChevronRight, null, tint = cs.onPrimary)
     }
 }
