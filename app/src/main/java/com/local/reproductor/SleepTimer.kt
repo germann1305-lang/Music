@@ -2,7 +2,7 @@ package com.local.reproductor
 
 import android.os.Handler
 import android.os.Looper
-import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +18,7 @@ object SleepTimer {
     val state: StateFlow<State> = _state.asStateFlow()
 
     /** Lo pone el servicio de reproducción (mismo proceso, hilo principal). */
-    var player: Player? = null
+    var player: ExoPlayer? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
