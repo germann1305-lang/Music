@@ -1,6 +1,13 @@
 package com.local.inicio
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Carpeta de apps. Sus apps se guardan por clave (componente + usuario). */
+data class Folder(val id: String, val name: String, val keys: List<String>) {
+    val key get() = "carpeta:$id"
+}
 
 /** Ajustes guardados: apps fijadas en inicio, apps ocultas, nombres y tema. */
 class Prefs(context: Context) {
@@ -36,4 +43,33 @@ class Prefs(context: Context) {
     var showSeconds: Boolean
         get() = sp.getBoolean("segundos", false)
         set(v) = sp.edit().putBoolean("segundos", v).apply()
+
+    /** Color de acento elegido (0 = el de la portada que suena en el Reproductor). */
+    var fixedAccent: Int
+        get() = sp.getInt("acento", 0)
+        set(v) = sp.edit().putInt("acento", v).apply()
+
+    /** 0 Space Grotesk, 1 Sans, 2 Serif, 3 Monoespaciada. */
+    var font: Int
+        get() = sp.getInt("fuente", 0)
+        set(v) = sp.edit().putInt("fuente", v).apply()
+
+    var textScale: Float
+        get() = sp.getFloat("escala", 1f)
+        set(v) = sp.edit().putFloat("escala", v).apply()
+
+    var folders: List<Folder>
+        get() = runCatching {
+            val a = JSONArray(sp.getString("carpetas", "[]"))
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val k = o.getJSONArray("k")
+                Folder(o.getString("id"), o.getString("n"), (0 until k.length()).map { k.getString(it) })
+            }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val a = JSONArray()
+            v.forEach { f -> a.put(JSONObject().put("id", f.id).put("n", f.name).put("k", JSONArray(f.keys))) }
+            sp.edit().putString("carpetas", a.toString()).apply()
+        }
 }

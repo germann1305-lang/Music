@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -70,10 +72,14 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
     val hidden by vm.hidden.collectAsState()
     val favs by vm.favorites.collectAsState()
     val autoKb by vm.autoKeyboard.collectAsState()
+    val folders by vm.folders.collectAsState()
+    var openFolder by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
-    val shown = remember(apps, hidden, query) {
+    val inFolders = remember(folders) { folders.flatMap { it.keys }.toSet() }
+    val shown = remember(apps, hidden, query, inFolders) {
         val q = fold(query.trim())
-        val visible = apps.filter { it.key !in hidden }
+        // Las apps que están en una carpeta solo aparecen al buscar.
+        val visible = apps.filter { it.key !in hidden && (q.isNotEmpty() || it.key !in inFolders) }
         if (q.isEmpty()) visible
         else visible.filter { q in it.search }.sortedBy { if (it.search.startsWith(q)) 0 else 1 }
     }
@@ -88,8 +94,7 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
 
     fun open(app: AppEntry) {
         keyboard?.hide()
-        vm.launch(app)
-        onClose()
+        if (vm.launch(app)) onClose()
     }
 
     // Jalar hacia abajo cuando la lista ya está arriba cierra la lista.
@@ -147,10 +152,13 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
             Modifier.fillMaxSize().nestedScroll(pullToClose),
             contentPadding = PaddingValues(start = 28.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
         ) {
+            if (query.isBlank()) items(folders, key = { it.key }) { f ->
+                FolderRow(f) { openFolder = f.id }
+            }
             items(shown, key = { it.key }) { app ->
                 AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
             }
-            if (shown.isEmpty()) item {
+            if (shown.isEmpty() && query.isNotBlank()) item {
                 Text(
                     "Ninguna app se llama así",
                     style = MaterialTheme.typography.bodyMedium,
@@ -160,14 +168,15 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
             }
         }
     }
+    openFolder?.let { id -> FolderSheet(vm, id) { openFolder = null } }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppRow(vm: LauncherViewModel, app: AppEntry, pinned: Boolean, onOpen: () -> Unit) {
-    val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
+    val rules by Detox.rules.collectAsState()
+    val limited = rules[app.component.packageName]?.let { !it.isEmpty } == true
     val scheme = MaterialTheme.colorScheme
     Box {
         Row(
@@ -189,32 +198,36 @@ private fun AppRow(vm: LauncherViewModel, app: AppEntry, pinned: Boolean, onOpen
                 Spacer(Modifier.width(8.dp))
                 Text("trabajo", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             }
+            if (limited) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Rounded.HourglassBottom, "Con límites", tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+            }
             if (pinned) {
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.Rounded.PushPin, "Fijada", tint = scheme.primary, modifier = Modifier.size(14.dp))
             }
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(if (pinned) "Quitar de inicio" else "Fijar en inicio") },
-                onClick = { vm.toggleFavorite(app.key); menu = false },
-            )
-            DropdownMenuItem(text = { Text("Cambiar nombre") }, onClick = { renaming = true; menu = false })
-            DropdownMenuItem(text = { Text("Ocultar") }, onClick = { vm.setHidden(app.key, true); menu = false })
-            DropdownMenuItem(text = { Text("Información de la app") }, onClick = { vm.appInfo(app); menu = false })
-            DropdownMenuItem(
-                text = { Text("Desinstalar") },
-                onClick = {
-                    menu = false
-                    ctx.safeStart(
-                        Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.component.packageName}"))
-                            .putExtra(Intent.EXTRA_USER, app.user)
-                    )
-                },
-            )
-        }
+        AppMenu(vm, app, menu, { menu = false })
     }
-    if (renaming) RenameDialog(vm, app) { renaming = false }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderRow(folder: Folder, onOpen: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onOpen, onLongClick = onOpen)
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(folder.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(8.dp))
+        Text("${folder.keys.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
