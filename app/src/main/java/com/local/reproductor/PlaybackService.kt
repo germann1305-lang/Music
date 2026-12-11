@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -23,6 +24,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -128,7 +131,12 @@ class PlaybackService : MediaSessionService() {
                         item?.mediaId?.toLongOrNull(),
                         item?.localConfiguration?.uri ?: item?.requestMetadata?.mediaUri,
                         p.mediaMetadata.artworkUri,
-                    ) { handler.post { session?.player?.let { PlayerWidget.push(this@PlaybackService, it) } } }
+                    ) {
+                        handler.post {
+                            session?.player?.let { PlayerWidget.push(this@PlaybackService, it) }
+                            InicioLink.notifyChanged(session)
+                        }
+                    }
                     PlayerWidget.push(this@PlaybackService, p)
                     saveQueue(p)
                     handler.removeCallbacks(ticker)
@@ -150,6 +158,24 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             .setCallback(object : MediaSession.Callback {
+                // La app Inicio (launcher) puede pedir portada, colores y onda.
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val base = super.onConnect(session, controller)
+                    return if (base.isAccepted && InicioLink.isInicio(controller)) InicioLink.connect(session, base) else base
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> =
+                    if (customCommand.customAction == InicioLink.ESTADO.customAction) Futures.immediateFuture(InicioLink.snapshot())
+                    else super.onCustomCommand(session, controller, customCommand, args)
+
                 // Los MediaItem que llegan desde el controlador pierden su URI; la reconstruimos.
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
