@@ -15,7 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,6 +65,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDateTime
@@ -74,7 +79,7 @@ import kotlin.math.max
 private val ES = Locale("es", "MX")
 
 @Composable
-fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: (search: Boolean) -> Unit, onSettings: () -> Unit, onScreenTime: () -> Unit) {
     val ctx = LocalContext.current
     val apps by vm.apps.collectAsState()
     val favKeys by vm.favorites.collectAsState()
@@ -95,32 +100,45 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
     val showMusic by vm.showMusic.collectAsState()
     val now by vm.music.state.collectAsState()
     val seconds by vm.showSeconds.collectAsState()
+    val tutorial by vm.tutorial.collectAsState()
+    val step = Tutorial.steps.getOrNull(tutorial)
 
     Column(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { onSettings() }) }
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { vm.tutorialEvent("ajustes"); onSettings() }) }
             .pointerInput(Unit) {
-                var total = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { total = 0f },
+                var dx = 0f
+                var dy = 0f
+                detectDragGestures(
+                    onDragStart = { dx = 0f; dy = 0f },
                     onDragEnd = {
-                        if (total < -120f) onOpenDrawer()
-                        else if (total > 120f) expandNotifications(ctx)
+                        // Gana la dirección en la que más se movió el dedo.
+                        if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            if (dx < -120f) { vm.tutorialEvent("izquierda"); onOpenDrawer(false) }
+                            else if (dx > 120f) { vm.tutorialEvent("derecha"); onScreenTime() }
+                        } else {
+                            if (dy < -120f) { vm.tutorialEvent("arriba"); onOpenDrawer(true) }
+                            else if (dy > 120f) { vm.tutorialEvent("abajo"); expandNotifications(ctx) }
+                        }
                     },
-                ) { _, dy -> total += dy }
+                ) { _, d -> dx += d.x; dy += d.y }
             }
             .systemBarsPadding()
             .padding(horizontal = 28.dp)
     ) {
-        Spacer(Modifier.height(56.dp))
-        Clock(seconds)
+        Spacer(Modifier.height(28.dp))
+        Clock(seconds) { vm.tutorialEvent("reloj") }
+        if (step != null && !step.inDrawer) {
+            Spacer(Modifier.height(16.dp))
+            TutorialCard(tutorial, onNext = { vm.tutorialEvent("siguiente") }, onSkip = vm::skipTutorial)
+        }
         Spacer(Modifier.height(10.dp))
         if (totalToday >= 60_000L) Text(
             "Hoy: " + formatDuration(totalToday) + " de pantalla",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.clickable(interactionSource = null, indication = null) { usageSheet = true }.padding(vertical = 2.dp),
+            modifier = Modifier.clickable(interactionSource = null, indication = null) { onScreenTime() }.padding(vertical = 2.dp),
         )
         if (filtered.isNotEmpty()) Text(
             "${filtered.size} " + (if (filtered.size == 1) "notificación filtrada" else "notificaciones filtradas"),
@@ -132,7 +150,7 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
 
         if (favs.isEmpty()) {
             Text(
-                "Desliza hacia arriba para ver tus apps.\nMantén presionada una para fijarla aquí.",
+                "Desliza a la izquierda para ver tus apps.\nMantén presionada una para fijarla aquí.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -150,26 +168,30 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
             MusicCard(np, vm.music)
             Spacer(Modifier.height(14.dp))
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onOpenDrawer() }
-                .padding(vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.KeyboardArrowUp, "Todas las apps", tint = MaterialTheme.colorScheme.outline)
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { ctx.safeStart(Intent(Intent.ACTION_DIAL)) }) {
+                Icon(Icons.Rounded.Call, "Teléfono", tint = MaterialTheme.colorScheme.onBackground)
+            }
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onOpenDrawer(false) }.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.KeyboardArrowUp, "Todas las apps", tint = MaterialTheme.colorScheme.outline)
+            }
+            IconButton(onClick = { openCamera(ctx) }) {
+                Icon(Icons.Rounded.PhotoCamera, "Cámara", tint = MaterialTheme.colorScheme.onBackground)
+            }
         }
     }
-    if (usageSheet) UsageSheet(vm) { usageSheet = false }
     if (filteredSheet) FilteredSheet(vm) { filteredSheet = false }
 }
 
 /** Algo fijado en la pantalla principal: una app o una carpeta. */
 data class HomeItem(val key: String, val label: String, val app: AppEntry?, val folder: Folder?)
 
+/** Hora y fecha dentro de un arco que muestra la batería. */
 @Composable
-private fun Clock(seconds: Boolean) {
+private fun Clock(seconds: Boolean, onClockTap: () -> Unit) {
     val ctx = LocalContext.current
     val tick by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -180,37 +202,71 @@ private fun Clock(seconds: Boolean) {
     val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(tick), ZoneId.systemDefault())
     val is24 = DateFormat.is24HourFormat(ctx)
     val time = dt.format(DateTimeFormatter.ofPattern((if (is24) "HH:mm" else "h:mm") + if (seconds) ":ss" else "", ES))
-    val date = dt.format(DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", ES)).replaceFirstChar { it.titlecase(ES) }
-    val battery = remember(tick / 60_000) { batteryPercent(ctx) }
+    val date = dt.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ES))
+    val battery = remember(tick / 30_000) { batteryPercent(ctx) }
     val alarm = remember(tick / 60_000) { nextAlarm(ctx, is24) }
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val scheme = MaterialTheme.colorScheme
+    val c1 = scheme.primary
+    val c2 = scheme.secondary
+    val track = scheme.outline
 
-    Text(
-        time,
-        style = MaterialTheme.typography.displayLarge,
-        color = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier.clickable(interactionSource = null, indication = null) {
-            ctx.safeStart(Intent(AlarmClock.ACTION_SHOW_ALARMS))
-        },
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            date + (battery?.let { "  ·  $it%" } ?: ""),
-            style = MaterialTheme.typography.titleMedium,
-            color = muted,
-            modifier = Modifier.clickable(interactionSource = null, indication = null) {
-                ctx.safeStart(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
-            },
-        )
-    }
-    if (alarm != null) {
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Alarm, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(alarm, style = MaterialTheme.typography.bodyMedium, color = muted)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(232.dp)
+                .clip(CircleShape)
+                .clickable {
+                    onClockTap()
+                    ctx.safeStart(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val sw = 3.dp.toPx()
+                val tl = Offset(sw, sw)
+                val sz = Size(size.width - 2 * sw, size.height - 2 * sw)
+                drawArc(track.copy(alpha = 0.5f), 0f, 360f, false, tl, sz, style = Stroke(sw))
+                val pct = (battery ?: 0) / 100f
+                drawArc(
+                    Brush.sweepGradient(listOf(c1, c2, c1)), -90f, 360f * pct, false, tl, sz,
+                    style = Stroke(sw, cap = StrokeCap.Round),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    time,
+                    style = MaterialTheme.typography.displayLarge.copy(fontSize = if (seconds) 50.sp else 64.sp, lineHeight = 68.sp),
+                    color = scheme.onBackground,
+                )
+                Text(
+                    date,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.clickable(interactionSource = null, indication = null) {
+                        ctx.safeStart(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
+                    },
+                )
+                if (battery != null) Text(
+                    "$battery%", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        if (alarm != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Alarm, null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(alarm, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            }
         }
     }
+}
+
+private fun openCamera(ctx: Context) {
+    val still = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+    if (runCatching { ctx.startActivity(still.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure)
+        ctx.safeStart(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE))
 }
 
 @OptIn(ExperimentalFoundationApi::class)

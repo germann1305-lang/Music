@@ -50,13 +50,18 @@ data class AppRule(
     val mono: Boolean = false,
     val filterNotifs: Boolean = false,
     val strict: Boolean = false,
+    /** Pausa de 15 segundos antes de abrirla desde Inicio. */
+    val pause: Boolean = false,
+    /** null = automático (según la categoría de la app). */
+    val productive: Boolean? = null,
 ) {
     val isEmpty get() = this == AppRule()
 
     fun toJson(): JSONObject = JSONObject()
         .put("bu", blockedUntil).put("lim", dailyLimitMin)
-        .put("mind", mindful).put("mono", mono).put("nf", filterNotifs).put("st", strict)
+        .put("mind", mindful).put("mono", mono).put("nf", filterNotifs).put("st", strict).put("pa", pause)
         .also { o -> schedule?.let { o.put("sch", it.toJson()) } }
+        .also { o -> productive?.let { o.put("prod", it) } }
 
     companion object {
         fun fromJson(o: JSONObject) = AppRule(
@@ -67,6 +72,8 @@ data class AppRule(
             mono = o.optBoolean("mono"),
             filterNotifs = o.optBoolean("nf"),
             strict = o.optBoolean("st"),
+            pause = o.optBoolean("pa"),
+            productive = if (o.has("prod")) o.getBoolean("prod") else null,
         )
     }
 }

@@ -54,6 +54,26 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val _textScale = MutableStateFlow(prefs.textScale)
     val textScale = _textScale.asStateFlow()
 
+    private val _onboarded = MutableStateFlow(prefs.onboarded)
+    val onboarded = _onboarded.asStateFlow()
+
+    private val _tutorial = MutableStateFlow(if (prefs.onboarded) prefs.tutorial else -1)
+    val tutorial = _tutorial.asStateFlow()
+
+    private val _pauseAll = MutableStateFlow(prefs.pauseAll)
+    val pauseAll = _pauseAll.asStateFlow()
+
+    /** App que espera la pausa de 15 segundos antes de abrirse. */
+    private val _pending = MutableStateFlow<AppEntry?>(null)
+    val pending = _pending.asStateFlow()
+
+    /** Sube cada vez que se abre una app (para cerrar la lista al volver). */
+    private val _launched = MutableStateFlow(0)
+    val launched = _launched.asStateFlow()
+
+    private val _usageData = MutableStateFlow<UsageData?>(null)
+    val usageData = _usageData.asStateFlow()
+
     /** Mensaje cuando se intenta abrir una app bloqueada desde Inicio. */
     private val _blockedMessage = MutableStateFlow<Pair<String, String>?>(null)
     val blockedMessage = _blockedMessage.asStateFlow()
@@ -90,6 +110,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavorite(key: String) {
         val cur = _favorites.value
         val next = if (key in cur) cur - key else cur + key
+        if (key !in cur) tutorialEvent("fijar")
         _favorites.value = next; prefs.favorites = next
     }
 
@@ -154,15 +175,64 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Abrir apps ----------
 
-    /** Devuelve true si se abrió; si está bloqueada muestra el motivo. */
+    /** Devuelve true si se abrió; si está bloqueada muestra el motivo; si lleva pausa, la muestra. */
     fun launch(entry: AppEntry, bounds: android.graphics.Rect? = null): Boolean {
-        Detox.blockReason(entry.component.packageName)?.let {
+        val pkg = entry.component.packageName
+        Detox.blockReason(pkg)?.let {
             _blockedMessage.value = entry.label to it
             return false
         }
+        if (_pauseAll.value || Detox.rule(pkg).pause) {
+            _pending.value = entry
+            return false
+        }
         runCatching { launcherApps.startMainActivity(entry.component, entry.user, bounds, null) }
+        _launched.value++
         return true
     }
+
+    /** Termina la pausa: abre la app o la cancela. */
+    fun finishPause(open: Boolean) {
+        val e = _pending.value ?: return
+        _pending.value = null
+        if (open && Detox.blockReason(e.component.packageName) == null) {
+            runCatching { launcherApps.startMainActivity(e.component, e.user, null, null) }
+            _launched.value++
+        }
+    }
+
+    fun setPauseAll(v: Boolean) { _pauseAll.value = v; prefs.pauseAll = v }
+
+    fun finishOnboarding() {
+        prefs.onboarded = true; _onboarded.value = true
+        prefs.tutorial = 0; _tutorial.value = 0
+    }
+
+    fun restartOnboarding() { prefs.onboarded = false; _onboarded.value = false; _tutorial.value = -1 }
+    fun restartTutorial() { prefs.tutorial = 0; _tutorial.value = 0 }
+
+    /** Avanza el tutorial si [event] es lo que pide el paso actual (o "siguiente"). */
+    fun tutorialEvent(event: String) {
+        val step = _tutorial.value
+        if (step < 0) return
+        val expected = Tutorial.steps.getOrNull(step)?.event ?: return
+        if (event == "siguiente" || event == expected) {
+            val next = if (step + 1 >= Tutorial.steps.size) -1 else step + 1
+            _tutorial.value = next; prefs.tutorial = next
+        }
+    }
+
+    fun skipTutorial() { _tutorial.value = -1; prefs.tutorial = -1 }
+
+    fun loadUsage() {
+        viewModelScope.launch {
+            _usageData.value = withContext(Dispatchers.IO) { UsageHistory.load(getApplication()) }
+        }
+    }
+
+    fun usageAccess(): Boolean = UsageHistory.hasAccess(getApplication())
+
+    fun isProductive(pkg: String) = UsageHistory.isProductive(getApplication(), pkg)
 
     fun dismissBlocked() { _blockedMessage.value = null }
 

@@ -72,4 +72,19 @@ class Prefs(context: Context) {
             v.forEach { f -> a.put(JSONObject().put("id", f.id).put("n", f.name).put("k", JSONArray(f.keys))) }
             sp.edit().putString("carpetas", a.toString()).apply()
         }
+
+    /** Ya vio la bienvenida. */
+    var onboarded: Boolean
+        get() = sp.getBoolean("bienvenida", false)
+        set(v) = sp.edit().putBoolean("bienvenida", v).apply()
+
+    /** Paso del tutorial en la pantalla de inicio (-1 = terminado). */
+    var tutorial: Int
+        get() = sp.getInt("tutorial", 0)
+        set(v) = sp.edit().putInt("tutorial", v).apply()
+
+    /** Pausa de 15 segundos antes de abrir cualquier app. */
+    var pauseAll: Boolean
+        get() = sp.getBoolean("pausa_todas", false)
+        set(v) = sp.edit().putBoolean("pausa_todas", v).apply()
 }

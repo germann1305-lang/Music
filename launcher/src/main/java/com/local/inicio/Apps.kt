@@ -16,6 +16,7 @@ data class AppEntry(
     val component: ComponentName,
     val user: UserHandle,
     val isWork: Boolean,
+    val installedAt: Long = 0L,
 ) {
     val search: String = fold(label)
 }
@@ -44,6 +45,7 @@ object AppRepository {
                     component = cn,
                     user = user,
                     isWork = user != me,
+                    installedAt = runCatching { info.firstInstallTime }.getOrDefault(0L),
                 )
             }
         }.sortedWith(compareBy({ it.search }, { it.isWork }))
