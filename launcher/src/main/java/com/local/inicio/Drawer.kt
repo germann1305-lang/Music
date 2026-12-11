@@ -64,15 +64,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 
 @Composable
-fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
+fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSettings: () -> Unit) {
     BackHandler { onClose() }
     val apps by vm.apps.collectAsState()
     val hidden by vm.hidden.collectAsState()
     val favs by vm.favorites.collectAsState()
     val autoKb by vm.autoKeyboard.collectAsState()
     val folders by vm.folders.collectAsState()
+    val tutorial by vm.tutorial.collectAsState()
+    val step = Tutorial.steps.getOrNull(tutorial)
     var openFolder by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val inFolders = remember(folders) { folders.flatMap { it.keys }.toSet() }
@@ -83,10 +100,15 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
         if (q.isEmpty()) visible
         else visible.filter { q in it.search }.sortedBy { if (it.search.startsWith(q)) 0 else 1 }
     }
+    // Instaladas en los últimos 7 días (máximo 3).
+    val recent = remember(apps, hidden) {
+        val since = System.currentTimeMillis() - 7 * 86_400_000L
+        apps.filter { it.key !in hidden && it.installedAt > since }.sortedByDescending { it.installedAt }.take(3)
+    }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
-        if (autoKb) {
+        if (search && autoKb) {
             delay(180)
             runCatching { focus.requestFocus() }
         }
@@ -112,6 +134,20 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
         }
     }
 
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val searching = query.isNotBlank()
+    // Posición en la lista de la primera app de cada letra (para el índice de la derecha).
+    val headerCount = if (searching) 0 else (if (recent.isNotEmpty()) recent.size + 2 else 0) + folders.size
+    val letters = remember(shown) {
+        val m = LinkedHashMap<Char, Int>()
+        shown.forEachIndexed { i, a ->
+            val c = a.search.firstOrNull()?.uppercaseChar()?.let { if (it in 'A'..'Z') it else '#' } ?: '#'
+            if (c !in m) m[c] = i
+        }
+        m
+    }
+
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier
@@ -121,54 +157,138 @@ fun AppDrawer(vm: LauncherViewModel, onClose: () -> Unit) {
             .imePadding()
     ) {
         Row(
-            Modifier
-                .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(scheme.surfaceContainer)
-                .padding(start = 14.dp, end = 4.dp),
+            Modifier.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Search, null, tint = scheme.onSurfaceVariant)
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-                if (query.isEmpty()) Text("Buscar apps", style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.titleLarge.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let(::open) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                )
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.surfaceContainer)
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = scheme.onSurfaceVariant)
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+                    if (query.isEmpty()) Text("¿Qué app necesitas?", style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleLarge.copy(color = scheme.onSurface),
+                        cursorBrush = SolidColor(scheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let(::open) }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    )
+                }
+                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                    Icon(Icons.Rounded.Close, "Borrar", tint = scheme.onSurfaceVariant)
+                }
             }
-            IconButton(onClick = { if (query.isNotEmpty()) query = "" else { keyboard?.hide(); onClose() } }) {
-                Icon(Icons.Rounded.Close, if (query.isNotEmpty()) "Borrar" else "Cerrar", tint = scheme.onSurfaceVariant)
+            IconButton(onClick = { keyboard?.hide(); onSettings() }) {
+                Icon(Icons.Rounded.Settings, "Ajustes", tint = scheme.onSurfaceVariant)
             }
         }
-        LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(pullToClose),
-            contentPadding = PaddingValues(start = 28.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-        ) {
-            if (query.isBlank()) items(folders, key = { it.key }) { f ->
-                FolderRow(f) { openFolder = f.id }
+        if (step != null && step.inDrawer) TutorialCard(
+            tutorial, onNext = { vm.tutorialEvent("siguiente") }, onSkip = vm::skipTutorial,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize().nestedScroll(pullToClose),
+                state = listState,
+                contentPadding = PaddingValues(start = 28.dp, end = 44.dp, top = 8.dp, bottom = 24.dp),
+            ) {
+                if (!searching && recent.isNotEmpty()) {
+                    item(key = "titulo_nuevas") {
+                        Text("Instaladas hace poco", style = MaterialTheme.typography.labelLarge, color = scheme.primary, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+                    }
+                    items(recent, key = { "nueva_" + it.key }) { app ->
+                        AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
+                    }
+                    item(key = "separador") { HorizontalDivider(color = scheme.outline, modifier = Modifier.padding(vertical = 8.dp)) }
+                }
+                if (!searching) items(folders, key = { it.key }) { f ->
+                    FolderRow(f) { openFolder = f.id }
+                }
+                items(shown, key = { it.key }) { app ->
+                    AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
+                }
+                if (shown.isEmpty() && searching) item {
+                    Text(
+                        "Ninguna app se llama así",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                }
             }
-            items(shown, key = { it.key }) { app ->
-                AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
-            }
-            if (shown.isEmpty() && query.isNotBlank()) item {
-                Text(
-                    "Ninguna app se llama así",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp),
-                )
+            if (!searching && letters.size > 3) LetterIndex(
+                letters.keys.toList(),
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight(0.86f),
+            ) { c ->
+                letters[c]?.let { i -> scope.launch { listState.scrollToItem(headerCount + i) } }
             }
         }
     }
     openFolder?.let { id -> FolderSheet(vm, id) { openFolder = null } }
+}
+
+/**
+ * Índice de letras a la derecha. Al deslizar el dedo, las letras cercanas se
+ * abren en curva hacia la izquierda y la letra elegida aparece en grande.
+ */
+@Composable
+private fun LetterIndex(letters: List<Char>, modifier: Modifier, onLetter: (Char) -> Unit) {
+    var active by remember { mutableStateOf<Int?>(null) }
+    var height by remember { mutableIntStateOf(1) }
+    val scheme = MaterialTheme.colorScheme
+    fun pick(y: Float) {
+        val i = ((y / height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+        if (i != active) { active = i; onLetter(letters[i]) }
+    }
+    Box(
+        modifier
+            .width(36.dp)
+            .onSizeChanged { height = it.height.coerceAtLeast(1) }
+            .pointerInput(letters) {
+                detectVerticalDragGestures(
+                    onDragStart = { pick(it.y) },
+                    onDragEnd = { active = null },
+                    onDragCancel = { active = null },
+                ) { change, _ -> pick(change.position.y) }
+            }
+            .pointerInput(letters) { detectTapGestures(onPress = { pick(it.y); tryAwaitRelease(); active = null }) },
+    ) {
+        Column(Modifier.fillMaxHeight().align(Alignment.Center), verticalArrangement = Arrangement.SpaceEvenly) {
+            letters.forEachIndexed { i, c ->
+                val a = active
+                val dist = if (a == null) 99 else kotlin.math.abs(i - a)
+                val shift = if (dist < 5) (1f - (dist / 5f) * (dist / 5f)) * 48f else 0f
+                Text(
+                    c.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (i == a) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.offset(x = (-shift).dp),
+                )
+            }
+        }
+        active?.let { a ->
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-96).dp, y = with(LocalDensity.current) { (height * (a + 0.5f) / letters.size).toDp() - 26.dp })
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(accentBrush()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(letters[a].toString(), style = MaterialTheme.typography.titleLarge, color = scheme.onPrimary)
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -209,6 +209,13 @@ fun BlockSheet(vm: LauncherViewModel, title: String, pkgs: List<String>, onDismi
                 "Preguntar cuánto tiempo al abrir", "Elige 1 a 30 minutos; una barra arriba te muestra cuánto queda",
                 rule.mindful, enabled = !locked,
             ) { v -> edit { it.copy(mindful = v) } }
+            Toggle("Pausa de 15 segundos al abrir", "Para respirar y decidir si de verdad la quieres abrir", rule.pause, enabled = !locked) { v ->
+                edit { it.copy(pause = v) }
+            }
+            Toggle(
+                "Cuenta como productiva", "Para la comparación en Tiempo de pantalla",
+                vm.isProductive(main),
+            ) { v -> pkgs.forEach { p -> Detox.update(p) { it.copy(productive = v) } } }
             Toggle("Filtrar sus notificaciones", "Se guardan en Inicio en lugar de sonar", rule.filterNotifs, enabled = !locked) { v ->
                 edit { it.copy(filterNotifs = v) }
             }
@@ -436,11 +443,17 @@ fun WellbeingSection(vm: LauncherViewModel, onUsage: () -> Unit) {
     if (!guardOn && vm.needsRestrictedHint) TextButton(onClick = {
         ctx.safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
     }) { Text("Abrir información de Inicio") }
+    val usageOn = remember(tick) { vm.usageAccess() }
+    StatusRow("Acceso al uso de apps", usageOn, "Para tu tiempo de pantalla de los últimos 30 días") {
+        ctx.safeStart(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
     StatusRow("Filtro de notificaciones", notifOn, "Para ocultar las notificaciones de las apps que elijas") {
         ctx.safeStart(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
+    val pauseAll by vm.pauseAll.collectAsState()
+    Toggle("Pausa de 15 segundos", "Antes de abrir cualquier app desde Inicio. También se puede elegir app por app", pauseAll, onChange = vm::setPauseAll)
     Text(
-        "Tiempo de pantalla de hoy",
+        "Tiempo de pantalla",
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.fillMaxWidth().clickable { onUsage() }.padding(vertical = 12.dp),
     )

@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsSheet(vm: LauncherViewModel, onDismiss: () -> Unit) {
+fun SettingsSheet(vm: LauncherViewModel, onDismiss: () -> Unit, onScreenTime: () -> Unit) {
     val ctx = LocalContext.current
     val black by vm.fullBlack.collectAsState()
     val music by vm.showMusic.collectAsState()
@@ -68,7 +68,7 @@ fun SettingsSheet(vm: LauncherViewModel, onDismiss: () -> Unit) {
         ) {
             Text("Ajustes de Inicio", style = MaterialTheme.typography.headlineMedium)
 
-            WellbeingSection(vm) { usage = true }
+            WellbeingSection(vm) { onScreenTime() }
 
             SectionTitle("Apariencia")
             Toggle("Full Black", "Solo blanco, negro y grises, como en el Reproductor", black, onChange = vm::setFullBlack)
@@ -136,9 +136,20 @@ fun SettingsSheet(vm: LauncherViewModel, onDismiss: () -> Unit) {
                 }
             }
 
+            SectionTitle("Ayuda")
+            Text(
+                "Repetir el recorrido guiado",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.fillMaxWidth().clickable { vm.restartTutorial(); onDismiss() }.padding(vertical = 12.dp),
+            )
+            Text(
+                "Ver la bienvenida otra vez",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.fillMaxWidth().clickable { vm.restartOnboarding(); onDismiss() }.padding(vertical = 12.dp),
+            )
             HorizontalDivider(Modifier.padding(vertical = 16.dp), color = scheme.outline)
             Text(
-                "Desliza hacia arriba: todas las apps\nDesliza hacia abajo: notificaciones\nToca la hora: alarmas · toca la fecha: calendario\nMantén presionada una app: fijar, carpeta, bloquear, atajos\nMantén presionado el fondo: estos ajustes",
+                "Desliza a la izquierda: todas las apps\nDesliza hacia arriba: buscar\nDesliza hacia abajo: notificaciones\nDesliza a la derecha: tiempo de pantalla\nToca la hora: alarmas · toca la fecha: calendario\nMantén presionada una app: fijar, carpeta, bloquear, atajos\nMantén presionado el fondo: estos ajustes",
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
