@@ -30,6 +30,12 @@ class MainActivity : ComponentActivity() {
         if (vm.showMusic.value) vm.music.connect()
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.onResume()
+        Gray.forApp(this, packageName)
+    }
+
     override fun onStop() {
         vm.music.disconnect()
         super.onStop()

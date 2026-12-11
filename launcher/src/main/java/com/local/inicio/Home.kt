@@ -78,10 +78,20 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
     val ctx = LocalContext.current
     val apps by vm.apps.collectAsState()
     val favKeys by vm.favorites.collectAsState()
-    val favs = remember(apps, favKeys) {
+    val folders by vm.folders.collectAsState()
+    val favs = remember(apps, favKeys, folders) {
         val byKey = apps.associateBy { it.key }
-        favKeys.mapNotNull { byKey[it] }
+        val fByKey = folders.associateBy { it.key }
+        favKeys.mapNotNull { k ->
+            byKey[k]?.let { HomeItem(k, it.label, it, null) } ?: fByKey[k]?.let { HomeItem(k, it.name, null, it) }
+        }
     }
+    val usage by Detox.usage.collectAsState()
+    val filtered by Detox.filtered.collectAsState()
+    val own = LocalContext.current.packageName
+    val totalToday = remember(usage) { usage.filterKeys { it != own }.values.sum() }
+    var usageSheet by remember { mutableStateOf(false) }
+    var filteredSheet by remember { mutableStateOf(false) }
     val showMusic by vm.showMusic.collectAsState()
     val now by vm.music.state.collectAsState()
     val seconds by vm.showSeconds.collectAsState()
@@ -105,6 +115,19 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
     ) {
         Spacer(Modifier.height(56.dp))
         Clock(seconds)
+        Spacer(Modifier.height(10.dp))
+        if (totalToday >= 60_000L) Text(
+            "Hoy: " + formatDuration(totalToday) + " de pantalla",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clickable(interactionSource = null, indication = null) { usageSheet = true }.padding(vertical = 2.dp),
+        )
+        if (filtered.isNotEmpty()) Text(
+            "${filtered.size} " + (if (filtered.size == 1) "notificación filtrada" else "notificaciones filtradas"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable(interactionSource = null, indication = null) { filteredSheet = true }.padding(vertical = 2.dp),
+        )
         Spacer(Modifier.weight(1f))
 
         if (favs.isEmpty()) {
@@ -115,8 +138,8 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                favs.forEachIndexed { i, app ->
-                    FavoriteItem(vm, app, first = i == 0, last = i == favs.lastIndex)
+                favs.forEachIndexed { i, item ->
+                    FavoriteItem(vm, item, first = i == 0, last = i == favs.lastIndex)
                 }
             }
         }
@@ -138,7 +161,12 @@ fun HomeScreen(vm: LauncherViewModel, onOpenDrawer: () -> Unit, onSettings: () -
             Icon(Icons.Rounded.KeyboardArrowUp, "Todas las apps", tint = MaterialTheme.colorScheme.outline)
         }
     }
+    if (usageSheet) UsageSheet(vm) { usageSheet = false }
+    if (filteredSheet) FilteredSheet(vm) { filteredSheet = false }
 }
+
+/** Algo fijado en la pantalla principal: una app o una carpeta. */
+data class HomeItem(val key: String, val label: String, val app: AppEntry?, val folder: Folder?)
 
 @Composable
 private fun Clock(seconds: Boolean) {
@@ -187,30 +215,35 @@ private fun Clock(seconds: Boolean) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FavoriteItem(vm: LauncherViewModel, app: AppEntry, first: Boolean, last: Boolean) {
+private fun FavoriteItem(vm: LauncherViewModel, item: HomeItem, first: Boolean, last: Boolean) {
     var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
+    var openFolder by remember { mutableStateOf(false) }
+    val move: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        if (!first) DropdownMenuItem(text = { Text("Subir") }, onClick = { vm.moveFavorite(item.key, -1); menu = false })
+        if (!last) DropdownMenuItem(text = { Text("Bajar") }, onClick = { vm.moveFavorite(item.key, 1); menu = false })
+    }
     Box {
         Text(
-            app.label,
+            item.label + if (item.folder != null) "  ›" else "",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .combinedClickable(onClick = { vm.launch(app) }, onLongClick = { menu = true })
+                .combinedClickable(
+                    onClick = { if (item.app != null) vm.launch(item.app) else openFolder = true },
+                    onLongClick = { menu = true },
+                )
                 .padding(vertical = 8.dp, horizontal = 2.dp),
         )
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-            if (!first) DropdownMenuItem(text = { Text("Subir") }, onClick = { vm.moveFavorite(app.key, -1); menu = false })
-            if (!last) DropdownMenuItem(text = { Text("Bajar") }, onClick = { vm.moveFavorite(app.key, 1); menu = false })
-            DropdownMenuItem(text = { Text("Cambiar nombre") }, onClick = { renaming = true; menu = false })
-            DropdownMenuItem(text = { Text("Quitar de inicio") }, onClick = { vm.toggleFavorite(app.key); menu = false })
-            DropdownMenuItem(text = { Text("Información de la app") }, onClick = { vm.appInfo(app); menu = false })
+        if (item.app != null) AppMenu(vm, item.app, menu, { menu = false }, extra = move)
+        else DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            move()
+            DropdownMenuItem(text = { Text("Quitar de inicio") }, onClick = { vm.toggleFavorite(item.key); menu = false })
         }
     }
-    if (renaming) RenameDialog(vm, app) { renaming = false }
+    if (openFolder && item.folder != null) FolderSheet(vm, item.folder.id) { openFolder = false }
 }
 
 @Composable

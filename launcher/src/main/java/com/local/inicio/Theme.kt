@@ -8,6 +8,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,20 +54,51 @@ val SpaceGrotesk = FontFamily(
 )
 
 private val base = Typography()
-private val InicioTypography = Typography(
-    displayLarge = TextStyle(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Light, fontSize = 88.sp, letterSpacing = (-3).sp, lineHeight = 92.sp),
-    headlineMedium = TextStyle(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
-    headlineSmall = TextStyle(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Medium, fontSize = 26.sp, letterSpacing = (-0.4).sp),
-    titleLarge = TextStyle(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Medium, fontSize = 21.sp),
-    titleMedium = TextStyle(fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold, fontSize = 16.sp),
-    titleSmall = base.titleSmall,
-    bodyLarge = base.bodyLarge,
-    bodyMedium = base.bodyMedium,
-    bodySmall = base.bodySmall,
-    labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    labelMedium = base.labelMedium,
-    labelSmall = base.labelSmall,
+
+/** Fuentes a elegir en Ajustes. */
+val FontChoices = listOf("Space Grotesk", "Sans", "Serif", "Mono")
+
+private fun familyFor(choice: Int): FontFamily = when (choice) {
+    1 -> FontFamily.SansSerif
+    2 -> FontFamily.Serif
+    3 -> FontFamily.Monospace
+    else -> SpaceGrotesk
+}
+
+private fun typographyFor(choice: Int): Typography {
+    val f = familyFor(choice)
+    return Typography(
+        displayLarge = TextStyle(fontFamily = f, fontWeight = FontWeight.Light, fontSize = 88.sp, letterSpacing = (-3).sp, lineHeight = 92.sp),
+        headlineMedium = TextStyle(fontFamily = f, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
+        headlineSmall = TextStyle(fontFamily = f, fontWeight = FontWeight.Medium, fontSize = 26.sp, letterSpacing = (-0.4).sp),
+        titleLarge = TextStyle(fontFamily = f, fontWeight = FontWeight.Medium, fontSize = 21.sp),
+        titleMedium = TextStyle(fontFamily = f, fontWeight = FontWeight.Bold, fontSize = 16.sp),
+        titleSmall = base.titleSmall.copy(fontFamily = f),
+        bodyLarge = base.bodyLarge,
+        bodyMedium = base.bodyMedium,
+        bodySmall = base.bodySmall,
+        labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        labelMedium = base.labelMedium,
+        labelSmall = base.labelSmall,
+    )
+}
+
+/** Colores fijos a elegir en Ajustes (0 = el de la portada del Reproductor). */
+val AccentChoices = listOf(
+    0,
+    0xFFFF5C7A.toInt(), 0xFFFFB547.toInt(), 0xFF4ADE80.toInt(),
+    0xFF5EEAD4.toInt(), 0xFF60A5FA.toInt(), 0xFFA78BFA.toInt(),
 )
+
+/** Mismo cálculo que el Reproductor: el segundo color es el mismo tono un poco corrido. */
+fun accentFromColor(c: Int): Accent {
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(c, hsl)
+    val h2 = hsl.copyOf()
+    h2[0] = (h2[0] + 24f) % 360f
+    h2[2] = minOf(0.8f, h2[2] + 0.08f)
+    return Accent(c, androidx.core.graphics.ColorUtils.HSLToColor(h2))
+}
 
 @Composable
 fun accentBrush(): Brush = Brush.horizontalGradient(
@@ -71,7 +106,7 @@ fun accentBrush(): Brush = Brush.horizontalGradient(
 )
 
 @Composable
-fun InicioTheme(black: Boolean, accent: Accent, content: @Composable () -> Unit) {
+fun InicioTheme(black: Boolean, accent: Accent, font: Int = 0, scale: Float = 1f, content: @Composable () -> Unit) {
     val a1 by animateColorAsState(if (black) Color.White else Color(accent.primary), tween(600), label = "a1")
     val a2 by animateColorAsState(if (black) Color(0xFFB5B5B5) else Color(accent.secondary), tween(600), label = "a2")
     val bg = if (black) Color.Black else Noche.Bg
@@ -104,5 +139,9 @@ fun InicioTheme(black: Boolean, accent: Accent, content: @Composable () -> Unit)
             isAppearanceLightNavigationBars = false
         }
     }
-    MaterialTheme(colorScheme = colors, typography = InicioTypography, content = content)
+    val typography = remember(font) { typographyFor(font) }
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * scale)) {
+        MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    }
 }
