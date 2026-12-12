@@ -3,6 +3,7 @@ package com.local.inicio
 import android.app.Activity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -142,6 +143,9 @@ fun InicioTheme(black: Boolean, accent: Accent, font: Int = 0, scale: Float = 1f
     val typography = remember(font) { typographyFor(font) }
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * scale)) {
-        MaterialTheme(colorScheme = colors, typography = typography, content = content)
+        MaterialTheme(colorScheme = colors, typography = typography) {
+            // Sin esto el texto sin color propio sale negro sobre el fondo negro.
+            CompositionLocalProvider(LocalContentColor provides colors.onBackground, content = content)
+        }
     }
 }

@@ -64,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -139,12 +141,12 @@ fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSet
     val searching = query.isNotBlank()
     // Posición en la lista de la primera app de cada letra (para el índice de la derecha).
     val headerCount = if (searching) 0 else (if (recent.isNotEmpty()) recent.size + 2 else 0) + folders.size
-    val letters = remember(shown) {
+    // Apps agrupadas por letra; letters guarda en qué renglón de la lista empieza cada letra.
+    val groups = remember(shown) { shown.groupBy { initialOf(it) } }
+    val letters = remember(groups) {
         val m = LinkedHashMap<Char, Int>()
-        shown.forEachIndexed { i, a ->
-            val c = a.search.firstOrNull()?.uppercaseChar()?.let { if (it in 'A'..'Z') it else '#' } ?: '#'
-            if (c !in m) m[c] = i
-        }
+        var i = 0
+        groups.forEach { (c, list) -> m[c] = i; i += 1 + list.size }
         m
     }
 
@@ -157,26 +159,32 @@ fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSet
             .imePadding()
     ) {
         Row(
-            Modifier.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp).fillMaxWidth(),
+            Modifier.padding(start = 20.dp, end = 8.dp, top = 14.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(18.dp))
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(26.dp))
                     .background(scheme.surfaceContainer)
-                    .padding(start = 14.dp, end = 4.dp),
+                    .border(1.dp, if (query.isNotEmpty()) scheme.primary.copy(alpha = 0.6f) else scheme.outline, RoundedCornerShape(26.dp))
+                    .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Search, null, tint = scheme.onSurfaceVariant)
+                Icon(Icons.Rounded.Search, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-                    if (query.isEmpty()) Text("¿Qué app necesitas?", style = MaterialTheme.typography.titleLarge, color = scheme.onSurfaceVariant)
+                val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontFamily = MaterialTheme.typography.titleLarge.fontFamily)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text(
+                        "Buscar una app", style = fieldStyle, color = scheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.titleLarge.copy(color = scheme.onSurface),
+                        textStyle = fieldStyle.copy(color = scheme.onSurface),
                         cursorBrush = SolidColor(scheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let(::open) }),
@@ -184,13 +192,20 @@ fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSet
                     )
                 }
                 if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
-                    Icon(Icons.Rounded.Close, "Borrar", tint = scheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.Close, "Borrar", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
             IconButton(onClick = { keyboard?.hide(); onSettings() }) {
                 Icon(Icons.Rounded.Settings, "Ajustes", tint = scheme.onSurfaceVariant)
             }
         }
+        Text(
+            if (searching) "${shown.size} " + (if (shown.size == 1) "resultado" else "resultados")
+            else "${apps.size - hidden.size} apps" + if (hidden.isNotEmpty()) " · ${hidden.size} ocultas" else "",
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 36.dp, top = 8.dp, bottom = 4.dp),
+        )
         if (step != null && step.inDrawer) TutorialCard(
             tutorial, onNext = { vm.tutorialEvent("siguiente") }, onSkip = vm::skipTutorial,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
@@ -203,7 +218,7 @@ fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSet
             ) {
                 if (!searching && recent.isNotEmpty()) {
                     item(key = "titulo_nuevas") {
-                        Text("Instaladas hace poco", style = MaterialTheme.typography.labelLarge, color = scheme.primary, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+                        Text("Instaladas hace poco", style = MaterialTheme.typography.labelLarge, color = scheme.primary, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
                     }
                     items(recent, key = { "nueva_" + it.key }) { app ->
                         AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
@@ -213,8 +228,20 @@ fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSet
                 if (!searching) items(folders, key = { it.key }) { f ->
                     FolderRow(f) { openFolder = f.id }
                 }
-                items(shown, key = { it.key }) { app ->
+                if (searching) items(shown, key = { it.key }) { app ->
                     AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
+                } else groups.forEach { (c, list) ->
+                    item(key = "letra_$c") {
+                        Text(
+                            c.toString(),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.primary,
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(list, key = { it.key }) { app ->
+                        AppRow(vm, app, pinned = app.key in favs, onOpen = { open(app) })
+                    }
                 }
                 if (shown.isEmpty() && searching) item {
                     Text(
@@ -240,6 +267,9 @@ fun AppDrawer(vm: LauncherViewModel, search: Boolean, onClose: () -> Unit, onSet
  * Índice de letras a la derecha. Al deslizar el dedo, las letras cercanas se
  * abren en curva hacia la izquierda y la letra elegida aparece en grande.
  */
+private fun initialOf(a: AppEntry): Char =
+    a.search.firstOrNull()?.uppercaseChar()?.let { if (it in 'A'..'Z') it else '#' } ?: '#'
+
 @Composable
 private fun LetterIndex(letters: List<Char>, modifier: Modifier, onLetter: (Char) -> Unit) {
     var active by remember { mutableStateOf<Int?>(null) }
@@ -269,8 +299,8 @@ private fun LetterIndex(letters: List<Char>, modifier: Modifier, onLetter: (Char
                 val shift = if (dist < 5) (1f - (dist / 5f) * (dist / 5f)) * 48f else 0f
                 Text(
                     c.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (i == a) scheme.primary else scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = if (i == a) scheme.primary else scheme.onSurfaceVariant.copy(alpha = if (a == null) 0.6f else 0.9f),
                     modifier = Modifier.offset(x = (-shift).dp),
                 )
             }
@@ -304,12 +334,13 @@ private fun AppRow(vm: LauncherViewModel, app: AppEntry, pinned: Boolean, onOpen
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
-                .padding(vertical = 11.dp),
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 app.label,
                 style = MaterialTheme.typography.titleLarge,
+                color = scheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
